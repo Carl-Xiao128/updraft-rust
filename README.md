@@ -8,9 +8,36 @@ so the two can be compared. Until a stage is listed as done here, the Python ver
 | 1 | Command grammar and safety gate | done; agrees with Python on every generated case |
 | 2 | Settings, instant commands, screen maths, the agent loop, planner models, command line | done on a pretend desktop; agrees with Python on every generated case |
 | 3 | macOS layer: screen, controls, keys and mouse | works on a real Mac from the command line (`look`, `run --real`); see below for what was tried |
-| 4 | Live: OpenAI and Gemini, microphone, decision checks | not started |
+| 4 | Live: OpenAI and Gemini, microphone, decision checks | OpenAI Live works from the command line (`live`); Gemini and spoken answers not built; see below |
 | 5 | Interface: menu bar, side panel, Live bar, setup, history | not started |
 | 6 | Windows layer and packaging | not started |
+
+## Stage 4: Live (`live/`, and `core/src/live.rs`, `core/src/decide.rs`)
+
+`updraft-rs live` starts a Live session with OpenAI's realtime model: `--say "TEXT"` sends one typed
+request, `--wav FILE` one spoken request from a recording (16-bit mono, 24 kHz), and with neither it
+listens to the microphone (hold the talk key in hold-to-talk) and takes typed requests on its input.
+`--real` acts on this Mac; without it the desktop is the pretend one. While it runs, the screen
+and, in microphone use, the microphone go to OpenAI.
+
+Tried against the real service, on one Mac:
+
+- The messages that set a session up, the reading of the service's messages, the stop and
+  "turn off Live" sentences and the decision-answer reading agree with Python on every generated case.
+- A typed request and a spoken one (the system voice, recorded) on the pretend desktop: heard, acted
+  on through the safety gate, answered.
+- A spoken request on the real screen, mode drive: text put into a scratch TextEdit file and saved
+  with cmd+s; the file held the text.
+- The microphone and the keyboard watch start without an error.
+
+Not tried: a real voice through the microphone, the talk key and Esc twice in use, the "was that
+for me?" check, `check` and `task` calls, talking over a running job, a dropped connection.
+
+Not built: Gemini Live and Gemini decision checks, spoken answers (the session is always asked for
+text), Traditional-to-Simplified conversion of what was heard, muting while Updraft itself makes sound.
+
+One deliberate difference: a reply that calls a tool never ends the request, even when the tool
+finished before the reply's last message arrived (Python can end it early there).
 
 ## Stage 3: the macOS layer (`macos/`)
 

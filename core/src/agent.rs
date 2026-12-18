@@ -233,6 +233,11 @@ impl Agent {
         Ok((frame, elements))
     }
 
+    /// Is there a look that `lines` can act on? Acting uses one up.
+    pub fn has_view(&self) -> bool {
+        self.view.is_some()
+    }
+
     /// Run command lines for a live session, each through the safety gate, against the last `view`.
     /// `request` is what the person said, in their words: the gate uses it to tell what they named.
     /// Returns (what happened to each line, why it stopped or "").

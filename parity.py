@@ -25,7 +25,8 @@ sys.path.insert(0, str(ROOT))
 # The Python agent saves settings when someone agrees to a service: keep that away from the real ones.
 os.environ["UPDRAFT_HOME"] = tempfile.mkdtemp(prefix="updraft-parity-")
 
-from updraft import grammar, instant, providers, safety, screen  # noqa: E402
+from updraft import config, decide, grammar, instant, live, livewire, providers, safety, screen  # noqa: E402
+from updraft.platform import system as platform_system  # noqa: E402
 from updraft.agent import Agent  # noqa: E402
 from updraft.platform import Element, describe  # noqa: E402
 from tests.fakes import FakeDesktop, Script  # noqa: E402
@@ -175,6 +176,64 @@ def agent_answer(case: dict) -> dict:
             "calls": calls_as_text(desk.calls), "prompts": script.prompts, "asked": asked}
 
 
+HEARD = [
+    "stop", "Stop.", "STOP!", "stop it", "please stop", "ok stop please", "stop stop stop", "stop stop stop stop", "stop the timer",
+    "cancel that", "never mind", "nevermind", "don't stop", "停", "停止。", "请停下来", "别动", "算了", "取消 取消", "停 停 停", "", "   ", "okay",
+    "turn off live", "Turn off Live mode.", "please turn off the live mode", "switch off live", "exit live", "quit live mode", "end live",
+    "stop live", "close this live", "live off", "turn live off", "关闭 live 模式", "把 live 关掉", "请把这个live模式给我关了吧", "关闭实时模式",
+    "退出 Live", "turn off the lights", "is this live", "live", "what's that", "okay okay", "hey updraft stop", "stop updraft",
+]
+
+LIVE_MESSAGES = [
+    {}, {"type": "nothing"}, {"type": "input_audio_buffer.speech_started"}, {"type": "input_audio_buffer.speech_stopped"},
+    {"type": "conversation.item.input_audio_transcription.completed", "transcript": "  open notes \n"},
+    {"type": "conversation.item.input_audio_transcription.completed"},
+    {"type": "conversation.item.input_audio_transcription.failed", "transcript": "x"},
+    {"type": "response.output_text.delta", "delta": "Do"}, {"type": "response.output_audio_transcript.delta", "delta": " ne"},
+    {"type": "response.output_text.delta"}, {"type": "response.output_text.done", "text": "Done"},
+    {"type": "response.output_audio_transcript.done"}, {"type": "response.output_audio.delta", "delta": "AAEC"},
+    {"type": "response.output_item.done"}, {"type": "response.output_item.done", "item": {"type": "message", "status": "completed"}},
+    {"type": "response.output_item.done", "item": {"type": "function_call", "status": "incomplete", "call_id": "c1", "name": "act"}},
+    {"type": "response.output_item.done", "item": {"type": "function_call", "status": "completed", "call_id": "c1", "name": "act",
+                                                    "arguments": "{\"lines\": [\"click #1\", \"key cmd+s\"]}"}},
+    {"type": "response.output_item.done", "item": {"type": "function_call", "status": "completed", "call_id": "c2", "name": "look"}},
+    {"type": "response.output_item.done", "item": {"type": "function_call", "status": "completed", "call_id": "c2", "name": "look", "arguments": ""}},
+    {"type": "response.output_item.done", "item": {"type": "function_call", "status": "completed", "call_id": "c3", "name": "act", "arguments": "{broken"}},
+    {"type": "response.output_item.done", "item": {"type": "function_call", "status": "completed", "call_id": "c4", "name": "act", "arguments": "[1]"}},
+    {"type": "response.done"}, {"type": "response.done", "response": {"status": "completed", "usage": {"input_tokens": 120, "output_tokens": 9}}},
+    {"type": "response.done", "response": {"status": "cancelled", "usage": None}},
+    {"type": "error"}, {"type": "error", "error": {"type": "invalid_request_error", "message": "m" * 300}},
+    {"type": "error", "error": {"code": "response_cancel_not_active", "type": "t", "message": "no"}},
+]
+
+REPLIES = [
+    {}, {"answers": []}, {"answers": [{"probability": 0.5}]}, {"answers": [{"probability": 0.7}]}, {"answers": [{"probability": 0.3}]},
+    {"answers": [{"probability": 1}]}, {"answers": [{"probability": 0}]}, {"answers": [{"probability": 1.2}]}, {"answers": [{"probability": -0.1}]},
+    {"answers": [{"probability": 0.9}, {"probability": 0.1}]}, {"answers": [{}]}, {"answers": [{"probability": None}]}, {"answers": None},
+    {"answers": [{"probability": 0.31}]}, {"answers": [{"probability": 0.69}]}, {"answers": [[0.5]]}, {"answers": {"probability": 0.5}},
+]
+
+
+def live_event(message: dict):
+    import base64
+    ev = live.read_event(message)
+    if ev is None:
+        return None
+    if ev[0] == "audio":
+        return ["audio", base64.b64encode(ev[1]).decode("ascii")]
+    if ev[0] == "done":
+        return ["done", ev[1], int(ev[2].get("input_tokens") or 0), int(ev[2].get("output_tokens") or 0)]
+    return list(ev)
+
+
+def live_setup(case: dict) -> dict:
+    cfg = {**config.DEFAULTS, **case["cfg"]}
+    note = platform_system.PROMPT_NOTE and "\n" + platform_system.PROMPT_NOTE
+    prompt = live.PROMPT.format(system=platform_system.SYSTEM_NAME, key="cmd", note=note) + live.words_note(cfg)
+    (session,) = livewire.OpenAIWire().setup(prompt, live.TOOLS, cfg, case["speak"], case["respond"], case["close_mic"])
+    return {"words": live.spoken_words(cfg), "session": session}
+
+
 def cases(n: int, seed: int) -> list[dict]:
     rnd = random.Random(seed)
     out: list[dict] = [{"kind": "parse", "line": line} for line in LINES]
@@ -196,6 +255,21 @@ def cases(n: int, seed: int) -> list[dict]:
                     "points": [[rnd.randint(-50, w + 50), rnd.randint(-50, h + 50)] for _ in range(6)] + [[0, 0], [w - 1, h - 1], [99999, 99999]]})
         out.append({"kind": "describe", "elements": rnd.sample(AGENT_ELEMENTS, rnd.randint(0, len(AGENT_ELEMENTS)))})
     out += [agent_case(rnd) for _ in range(max(60, n // 8))]
+    out += [{"kind": "heard", "text": t} for t in HEARD]
+    out += [{"kind": "live_event", "message": m} for m in LIVE_MESSAGES]
+    out += [{"kind": "probability", "reply": r} for r in REPLIES]
+    for _ in range(max(40, n // 50)):
+        polite = ["", "please", "ok", "okay", "hey", "updraft", "请", "麻烦", "now", "帮我", "把", "现在"]
+        middle = rnd.choice(HEARD + ["turn off live", "shut down the live mode", "关闭 实时 模式", "live 关掉", "stop", "cancel", "停", "算了"])
+        said = " ".join(x for x in [rnd.choice(polite), rnd.choice(polite), middle, rnd.choice(polite + ["off", "吧", "了", "!", "。"])] if x)
+        out.append({"kind": "heard", "text": rnd.choice([said, said.upper(), said + rnd.choice(["!", "...", " ?", "，"]), " ".join([middle] * rnd.randint(1, 4))])})
+        out.append({"kind": "needs_look", "line": rnd.choice(LINES)})
+        out.append({"kind": "live_setup", "speak": rnd.random() < 0.5, "respond": rnd.random() < 0.5, "close_mic": rnd.random() < 0.5,
+                    "cfg": {k: v for k, v in {
+                        "live_words": rnd.choice(["", "JEPA, Updraft", "一，二、 three  four ,, " + "x" * 60, " , ", ",".join(str(i) for i in range(50))]),
+                        "language": rnd.choice(["en", "zh"]), "stt_language": rnd.choice(["", "", "en", " zh "]),
+                        "live_transcribe": rnd.choice(["", "gpt-live-transcribe"]), "live_voice_name": rnd.choice(["", "cedar"]),
+                        "live_silence_ms": rnd.choice([0, 100, 300, 500, 5000])}.items() if rnd.random() < 0.8}})
 
     def ctx() -> dict:
         c = {"mode": rnd.choice(["dry-run", "drive", "drive", "drive", "guide", "weird"]), "request": rnd.choice(REQUESTS),
@@ -264,6 +338,17 @@ def python_answer(case: dict) -> dict:
         if kind == "describe":
             els = [Element(e["id"], e["type"], e["name"], *e["box"], password=e["password"]) for e in case["elements"]]
             return {"text": describe(els, screen.fake_frame(1920, 1080, "standard"))}
+        if kind == "heard":
+            return {"stop": live.is_stop(case["text"]), "off": live.is_off(case["text"])}
+        if kind == "needs_look":
+            return {"needs": live.needs_look(case["line"])}
+        if kind == "probability":
+            p = decide.probability(case["reply"])
+            return {"p": p, "verdict": decide.verdict(p)}
+        if kind == "live_setup":
+            return live_setup(case)
+        if kind == "live_event":
+            return {"event": live_event(case["message"])}
         if kind == "system":
             return {"text": providers.SYSTEM}
         if kind == "agent":

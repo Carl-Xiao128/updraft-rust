@@ -2,7 +2,7 @@
 # See rust/README.md for the stages; each finished part is checked case by case against Python (rust/parity.py).
 [workspace]
 resolver = "2"
-members = ["core", "models", "macos", "cli"]
+members = ["core", "models", "macos", "live", "cli"]
 
 [workspace.package]
 version = "0.1.8"

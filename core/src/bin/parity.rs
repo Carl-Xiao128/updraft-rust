@@ -11,6 +11,7 @@ use updraft_core::desktop::{describe, Element, FakeDesktop};
 use updraft_core::frame::{resized_size, tier, Frame};
 use updraft_core::grammar::{parse_keys, parse_line, Action, LineSplitter};
 use updraft_core::instant::Matcher;
+use updraft_core::{decide, live};
 use updraft_core::providers::{system_prompt, Script};
 use updraft_core::safety::{check, clean, scrub, went_wrong, Context};
 
@@ -151,6 +152,33 @@ fn answer(case: &Value) -> Value {
                 .unwrap_or_default();
             json!({"size": [frame.image_width, frame.image_height], "points": points})
         }
+        "heard" => json!({"stop": live::is_stop(text("text")), "off": live::is_off(text("text"))}),
+        "needs_look" => json!({"needs": live::needs_look(text("line"))}),
+        "probability" => {
+            let p = decide::probability(&case["reply"]);
+            json!({"p": p, "verdict": decide::verdict(p)})
+        }
+        "live_setup" => {
+            let cfg = Settings::with(case["cfg"].clone());
+            let prompt = live::prompt(true, &cfg);
+            let flag = |name: &str| case[name].as_bool().unwrap_or(false);
+            let voice = match cfg.text("live_voice_name") {
+                "" => "marin",
+                voice => voice,
+            };
+            let session = live::session_update(&prompt, flag("speak"), voice, live::silence_ms(&cfg), flag("respond"), live::hearing_hint(&cfg), flag("close_mic"));
+            json!({"words": live::spoken_words(&cfg), "session": session})
+        }
+        "live_event" => match live::read_event(&case["message"]) {
+            None => json!({"event": null}),
+            Some(live::Event::Speech(on)) => json!({"event": ["speech", on]}),
+            Some(live::Event::Heard(said)) => json!({"event": ["heard", said]}),
+            Some(live::Event::Reply(piece, done)) => json!({"event": ["reply", piece, done]}),
+            Some(live::Event::Audio(sound)) => json!({"event": ["audio", sound]}),
+            Some(live::Event::Call(id, name, arguments)) => json!({"event": ["call", id, name, arguments]}),
+            Some(live::Event::Done(status, tokens_in, tokens_out)) => json!({"event": ["done", status, tokens_in, tokens_out]}),
+            Some(live::Event::Error(code, message)) => json!({"event": ["error", code, message]}),
+        },
         "describe" => json!({"text": describe(&elements(&case["elements"]), &Frame::fake(1920, 1080, "standard"))}),
         "system" => json!({"text": system_prompt(true)}),
         "agent" => agent_run(case),

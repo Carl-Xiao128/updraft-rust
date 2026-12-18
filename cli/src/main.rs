@@ -1,7 +1,9 @@
 //! `updraft-rs`: the Rust version's command line.
 //!
-//! This stage has no system layer yet, so `run` works on a pretend desktop: nothing is captured and
-//! nothing is pressed, whatever the mode. The model, the safety gate and the loop are the real ones.
+//! Without `--real`, `run` and `live` work on a pretend desktop: nothing is captured and nothing is
+//! pressed, whatever the mode. The model, the safety gate and the loop are the real ones.
+
+mod live;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
@@ -20,6 +22,10 @@ const HELP: &str = "updraft-rs: Updraft's Rust version (in progress)
                            --yes agrees to share the screen with the model
   updraft-rs look [FILE.jpg]  what the model would be shown: the window in front and its controls;
                            with a file name, also saves the picture. Changes nothing.
+  updraft-rs live [--real] [--mode M] [--say \"TEXT\" | --wav FILE] [--yes]
+                           Live: a realtime model that listens (OpenAI). With neither --say nor --wav it
+                           uses the microphone and the talk key; type a request or `quit` on its input.
+                           The microphone and the screen go to the service while it runs.
   updraft-rs config        show the settings
   updraft-rs set NAME VALUE  change a setting
   updraft-rs doctor        check the setup
@@ -36,6 +42,7 @@ fn main() -> ExitCode {
         Some("set") => set(&args[1..]),
         Some("doctor") => doctor(),
         Some("look") => look(&args[1..]),
+        Some("live") => live::live(&args[1..]),
         Some("--version" | "-V") => {
             println!("updraft-rs {}", env!("CARGO_PKG_VERSION"));
             Ok(true)

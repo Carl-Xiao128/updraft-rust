@@ -9,6 +9,7 @@
 mod elements;
 mod ffi;
 mod input;
+pub mod keys;
 mod screen;
 
 use std::collections::{HashMap, HashSet};

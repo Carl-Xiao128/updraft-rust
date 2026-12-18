@@ -5,10 +5,12 @@
 
 pub mod agent;
 pub mod config;
+pub mod decide;
 pub mod desktop;
 pub mod frame;
 pub mod grammar;
 pub mod instant;
+pub mod live;
 pub mod providers;
 pub mod safety;
 

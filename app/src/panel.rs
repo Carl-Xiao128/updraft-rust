@@ -150,7 +150,7 @@ slint::slint! {
                 property <length> size: root.capsule == "thinking" || root.capsule == "working" ? 22px + 6px * root.beat : 26px;
                 x: 40px - self.size / 2; y: parent.height / 2 - self.size / 2; width: self.size; height: self.size; border-radius: self.size / 2;
                 background: tint;
-                Text { text: root.capsule == "done" ? "✓" : root.capsule == "error" ? "✕" : root.capsule == "paused" ? "!" : ""; color: #0e1016; font-size: 15px; font-weight: 700; }
+                Text { text: root.capsule == "done" ? "✓" : root.capsule == "error" ? "×" : root.capsule == "paused" ? "!" : ""; color: #0e1016; font-size: 15px; font-weight: 700; }
             }
             word-text := Text { x: 78px; height: parent.height; vertical-alignment: center; text: parent.word; color: tint; font-size: 16px; font-weight: 700; }
             if root.capsule-text != "": Rectangle { x: 78px + word-text.preferred-width + 14px; y: (parent.height - 18px) / 2; width: 1px; height: 18px; background: #2f3650; }
@@ -413,7 +413,7 @@ slint::slint! {
                     if root.permissions.length > 0: Text { text: Lang.zh ? "2 · 系统权限" : "2 · Permissions"; color: #7aa2ff; font-size: 13px; font-weight: 700; }
                     for permission in root.permissions: HorizontalLayout {
                         spacing: 10px;
-                        Text { text: permission.ok ? "✓" : "✕"; color: permission.ok ? #52c41a : #ff5c5c; font-size: 15px; font-weight: 700; width: 18px; vertical-alignment: center; }
+                        Text { text: permission.ok ? "✓" : "×"; color: permission.ok ? #52c41a : #ff5c5c; font-size: 15px; font-weight: 700; width: 18px; vertical-alignment: center; }
                         VerticalLayout {
                             horizontal-stretch: 1;
                             alignment: center;
@@ -567,7 +567,7 @@ slint::slint! {
         property <color> node: item.kind == "you" ? #7aa2ff : item.kind == "say" ? #ffd666 : item.kind == "result" ? (item.bad ? #ff5c5c : #52c41a)
             : item.kind == "note" ? (item.bad ? #ff5c5c : #5b6480) : item.bad ? #ff5c5c : item.warn ? #ffb000 : #39d0b8;
         property <length> r: item.kind == "step" || item.kind == "note" ? 3.5px : 5.5px;
-        property <string> second: item.kind == "step" && item.b != "" ? (item.bad ? "✕ " : item.warn ? "○ " : "✓ ") + item.b : item.kind == "result" && item.bad ? item.a : "";
+        property <string> second: item.kind == "step" && item.b != "" ? (item.bad ? "× " : item.warn ? "○ " : "✓ ") + item.b : item.kind == "result" && item.bad ? item.a : "";
         height: inner.preferred-height + (item.kind == "step" ? 8px : 12px);
         // the rail and this line's node on it
         Rectangle { x: 29.5px; y: first ? 10px : 0; width: 1px; height: item.kind == "result" ? 10px : parent.height - self.y; background: #2a2e3a; }
@@ -576,7 +576,7 @@ slint::slint! {
             x: 52px; y: 0; width: parent.width - 76px; height: self.preferred-height;
             spacing: 2px;
             Text {
-                text: item.kind == "result" ? (item.bad ? (Lang.zh ? "✕ 未完成" : "✕ Not finished") : (Lang.zh ? "✓ 完成" : "✓ Done")) + "  ·  " + root.took + (Lang.zh ? " 秒" : " s") : item.a;
+                text: item.kind == "result" ? (item.bad ? (Lang.zh ? "× 未完成" : "× Not finished") : (Lang.zh ? "✓ 完成" : "✓ Done")) + "  ·  " + root.took + (Lang.zh ? " 秒" : " s") : item.a;
                 wrap: word-wrap;
                 color: item.kind == "you" ? #eef0f5 : item.kind == "say" ? #ffe9a8 : item.kind == "result" ? root.node : item.kind == "note" ? (item.bad ? #ff9c9c : #8a93a8) : #cfd6e4;
                 font-family: item.kind == "step" ? "Menlo" : "";

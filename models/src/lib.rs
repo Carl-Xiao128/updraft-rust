@@ -13,15 +13,26 @@ use updraft_core::config::{self, Settings};
 use updraft_core::providers::{Demo, Provider, ProviderError};
 use updraft_core::py_repr;
 
-/// What "auto" means on this machine: an Anthropic key, else a signed-in Claude Code, else the demo.
+/// The OpenAI planner "auto" picks first.
+pub const OPENAI_PLANNER: &str = "openai:gpt-6.3-astra";
+
+/// What "auto" means on this machine: OpenAI's planner when there is an OpenAI key, else an
+/// Anthropic key, else a signed-in Claude Code, else the demo.
 pub fn resolve_auto() -> String {
-    if !config::get_key("anthropic").is_empty() {
+    if !config::get_key("openai").is_empty() {
+        OPENAI_PLANNER.into()
+    } else if !config::get_key("anthropic").is_empty() {
         "anthropic:claude-opus-5-5".into()
     } else if cli_signed_in() {
         "claude-cli:opus".into()
     } else {
         "demo".into()
     }
+}
+
+/// Can a Claude planner be used here: an Anthropic key, or a signed-in Claude Code?
+pub fn claude_ready() -> bool {
+    !config::get_key("anthropic").is_empty() || cli_signed_in()
 }
 
 /// The provider for a spec such as `auto`, `demo`, `claude-cli:opus` or `openai:<model>`.

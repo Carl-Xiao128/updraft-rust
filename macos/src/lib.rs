@@ -32,6 +32,14 @@ use ffi::Cf;
 /// Open System Settings on the page for one of the permissions `checks` lists, by its name there.
 /// The address is fixed here, never taken from anywhere else.
 pub fn open_privacy(name: &str) {
+    // Not again within a few seconds: one thing that fails ten times must not open ten windows.
+    static OPENED: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+    let mut opened = OPENED.lock().unwrap();
+    if opened.as_ref().is_some_and(|(last, at)| last == name && at.elapsed().as_secs() < 8) {
+        return;
+    }
+    *opened = Some((name.to_string(), std::time::Instant::now()));
+    drop(opened);
     let page = match name {
         "Accessibility" => "Privacy_Accessibility",
         "Screen Recording" => "Privacy_ScreenCapture",
@@ -61,12 +69,18 @@ pub fn checks(ask: bool) -> Vec<(bool, &'static str, String)> {
                 let prompt = CFDictionary::from_CFType_pairs(&[(CFString::new("AXTrustedCheckOptionPrompt").as_CFType(), CFBoolean::true_value().as_CFType())]);
                 ffi::AXIsProcessTrustedWithOptions(prompt.as_concrete_TypeRef());
             }
+            if !keys::allowed() {
+                keys::request();
+            }
             if !ffi::CGPreflightScreenCaptureAccess() {
                 ffi::CGRequestScreenCaptureAccess();
             }
         }
     }
-    let fix = |page: &str| format!("System Settings > Privacy & Security > {page}: turn on the app that runs Updraft (your terminal), then start it again.");
+    // macOS gives these permissions to the app that started the program: the bundle itself, or the terminal.
+    let bundled = std::env::current_exe().is_ok_and(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"));
+    let who = if bundled { "Updraft Rust" } else { "the app that runs Updraft (your terminal)" };
+    let fix = |page: &str| format!("System Settings > Privacy & Security > {page}: turn on {who}, then start Updraft again.");
     vec![
         (trusted(), "Accessibility: send clicks and keys, read buttons and fields", fix("Accessibility")),
         (
@@ -76,6 +90,17 @@ pub fn checks(ask: bool) -> Vec<(bool, &'static str, String)> {
         ),
         (keys::allowed(), "Input Monitoring: the talk key and Esc twice", fix("Input Monitoring")),
     ]
+}
+
+/// For the app's start: the names of the permissions still missing. Has macOS show its own prompts
+/// (which also puts this program in the lists) and opens the page of the first missing one.
+pub fn request_permissions() -> Vec<String> {
+    let missing: Vec<String> =
+        checks(true).iter().filter(|(ok, _, _)| !ok).map(|(_, what, _)| what.split(':').next().unwrap_or(what).trim().to_string()).collect();
+    if let Some(first) = missing.first() {
+        open_privacy(first);
+    }
+    missing
 }
 
 /// (name, path) of every app in the Applications folders, by name.

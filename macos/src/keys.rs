@@ -33,6 +33,7 @@ extern "C" {
     fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
     fn CGEventGetFlags(event: *mut c_void) -> u64;
     fn CGPreflightListenEventAccess() -> bool;
+    fn CGRequestListenEventAccess() -> bool;
     fn CFMachPortCreateRunLoopSource(allocator: *const c_void, port: CFTypeRef, order: isize) -> CFTypeRef;
     fn CFRunLoopGetCurrent() -> CFTypeRef;
     fn CFRunLoopAddSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFStringRef);
@@ -104,6 +105,13 @@ extern "C" fn callback(_proxy: *mut c_void, kind: u32, event: *mut c_void, refco
 /// Does macOS let this program hear keys pressed in other programs (Input Monitoring)?
 pub fn allowed() -> bool {
     unsafe { CGPreflightListenEventAccess() }
+}
+
+/// Have macOS ask for Input Monitoring, which also puts this program in that list in System Settings.
+pub fn request() {
+    unsafe {
+        CGRequestListenEventAccess();
+    }
 }
 
 /// Report every key going down or up to `on_key(code, down)`, from a thread of its own, for as long

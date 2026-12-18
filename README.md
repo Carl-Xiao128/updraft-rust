@@ -243,3 +243,24 @@ Not tried: saving a key through it, "Restart Updraft", and "Finish and turn Live
 Still different from Python: the capsule has no spectrum bars while listening, and the dot has
 no ripple. On Windows the Rust app has never been run; its floating windows fall back to plain
 show and hide there, and the talk key, the ask key and start at login are macOS only so far.
+
+"Automatic" for longer jobs now means OpenAI `gpt-6.3-astra` when there is an OpenAI key, then an
+Anthropic key, then a signed-in Claude Code. The Python version does the same.
+
+### Packaging, release and the first start
+
+- On a Mac: `sh rust/packaging/build_mac.sh` builds and signs `rust/dist/Updraft Rust.app`
+  (with the local certificate from `packaging/make_signing_identity.sh` when there is one, so the
+  permissions survive a rebuild; ad hoc otherwise). Copy it to Applications or open it where it is.
+- On Windows: `rust\packaging\build_windows.ps1` puts `updraft-app.exe` and `updraft-rs.exe` in `rust\dist`.
+- `.github/workflows/tests.yml` runs `cargo test` on both systems; `release.yml` builds
+  `Updraft-Rust-<version>-macos-arm64.dmg` and `Updraft-Rust-<version>-windows-x64.zip` on a tag and
+  attaches them to the same release as the Python builds. The tag must match the version in
+  `rust/Cargo.toml` as well as the Python one. Neither workflow has been run with these jobs.
+- First start: macOS is asked for Accessibility, Screen Recording and Input Monitoring, System
+  Settings opens on the first missing page, a message at the bottom names what is missing, and the
+  setup window (moved to the left, out of the way) lists them with "Open settings", "Check again" and
+  "Restart Updraft". Tried with the bundle and an empty settings folder: all of that appeared.
+  Granting them and "Restart Updraft" were not tried. The microphone is asked for by macOS the
+  first time Live listens.
+

@@ -77,15 +77,16 @@ impl App {
         };
         let (key_openai, key_gemini) = (!config::get_key("openai").is_empty(), !config::get_key("gemini").is_empty());
         let auto = updraft_models::resolve_auto();
-        let claude = auto != "demo";
+        let ready = auto != "demo";
+        let claude = updraft_models::claude_ready();
         let spec = if spec.is_empty() { "auto".to_string() } else { spec };
-        let planners: Vec<Planner> = [("auto", "Automatic", claude), ("claude-cli:opus", "Claude Opus (Claude Code)", claude), ("openai:gpt-6.3-astra", "OpenAI gpt-6.3-astra", key_openai)]
+        let planners: Vec<Planner> = [("auto", "Automatic", ready), ("openai:gpt-6.3-astra", "OpenAI gpt-6.3-astra", key_openai), ("claude-cli:opus", "Claude Opus (Claude Code)", claude)]
             .iter()
             .map(|(spec, label, ok)| Planner { spec: (*spec).into(), label: (*label).into(), ok: *ok })
             .collect();
         // "" when the chosen planner cannot be used yet
         let planner = match spec.as_str() {
-            "auto" if claude => auto,
+            "auto" if ready => auto,
             "auto" => String::new(),
             named => planners.iter().find(|p| p.spec == named).map_or(true, |p| p.ok).then(|| named.to_string()).unwrap_or_default(),
         };
@@ -106,7 +107,10 @@ impl App {
                 let (wide, high) = overlay::screen();
                 let _ = window.show();
                 let size = window.window().size().to_logical(window.window().scale_factor());
-                window.window().set_position(slint::LogicalPosition::new((wide - size.width) / 2.0, ((high - size.height) / 2.0 - 20.0).max(30.0)));
+                // With a permission missing, System Settings and macOS's own question are open in the
+                // middle of the screen: this window goes to the left, out of their way.
+                let x = if permissions_ok { (wide - size.width) / 2.0 } else { 30.0 };
+                window.window().set_position(slint::LogicalPosition::new(x, ((high - size.height) / 2.0 - 20.0).max(30.0)));
                 overlay::bring_forward();
             }
         });
@@ -817,6 +821,25 @@ fn main() -> Result<(), String> {
     }
     if !pretend {
         watch_system(&app);
+        // Without these nothing Updraft does can work: macOS asks, and System Settings opens on the page.
+        #[cfg(target_os = "macos")]
+        {
+            let missing = updraft_macos::request_permissions();
+            if !missing.is_empty() {
+                let zh = app.cfg.lock().unwrap().text("language") == "zh";
+                let names = missing.join(if zh { "、" } else { ", " });
+                let said = if zh {
+                    format!("还差系统权限：{names}。已为你打开“系统设置”，把 Updraft Rust 打开，然后重新启动 Updraft。")
+                } else {
+                    format!("Still needs permission: {names}. System Settings is open for you: turn on Updraft Rust there, then start Updraft again.")
+                };
+                let (overlay, later) = (app.overlay.clone(), app.clone());
+                slint::Timer::single_shot(Duration::from_millis(900), move || {
+                    overlay.capsule("error", &said);
+                    later.show_setup(); // it lists what is missing, with "Check again" and "Restart Updraft"
+                });
+            }
+        }
     }
     // unasked, only for someone who has not been through setup and has no key for Live
     let first_run = !app.cfg.lock().unwrap().flag("setup_done") && config::get_key("openai").is_empty() && config::get_key("gemini").is_empty();

@@ -705,43 +705,78 @@ slint::slint! {
         callback stop();
         callback quit();
 
+        // The system's check marks. A click flips the mark by itself, so they are set again from
+        // the settings a few times a second.
+        in-out property <bool> c0;
+        in-out property <bool> c1;
+        in-out property <bool> c2;
+        in-out property <bool> c3;
+        in-out property <bool> c4;
+        in-out property <bool> c5;
+        in-out property <bool> c6;
+        in-out property <bool> c7;
+        in-out property <bool> c8;
+        in-out property <bool> c9;
+        in-out property <bool> c10;
+        in-out property <bool> c11;
+        in-out property <bool> c12;
+        in-out property <bool> c13;
+        in-out property <bool> c14;
+        function sync() {
+            root.c0 = root.live-on;
+            root.c1 = root.service != "gemini";
+            root.c2 = root.service == "gemini";
+            root.c3 = root.speak;
+            root.c4 = root.listen == "always";
+            root.c5 = root.listen == "hold";
+            root.c6 = root.planner == "auto" || root.planner == "";
+            root.c7 = root.planner == "claude-cli:opus";
+            root.c8 = root.planner == "openai:gpt-6.3-astra";
+            root.c9 = root.mode == "drive";
+            root.c10 = root.mode == "guide";
+            root.c11 = root.mode == "dry-run";
+            root.c12 = !Lang.zh;
+            root.c13 = Lang.zh;
+            root.c14 = root.at-login;
+        }
+        Timer { interval: 250ms; running: true; triggered => { root.sync(); } }
         Menu {
             MenuItem { title: (Lang.zh ? "输入请求…" : "Ask…") + "  (" + root.ask-key + ")"; activated => { root.ask(); } }
             MenuItem { title: (Lang.zh ? "显示上一次的记录" : "Show the last request"); activated => { root.show-panel(); } }
             MenuItem { title: (Lang.zh ? "模型：" : "Model: ") + root.planner-name; enabled: false; }
-            MenuItem { title: ((root.live-on) ? "✓  " : "     ") + ("Live"); activated => { root.toggle-live(); } }
+            MenuItem { title: "Live"; checkable: true; checked <=> root.c0; activated => { root.toggle-live(); } }
             Menu {
                 title: (Lang.zh ? "Live 服务" : "Live service");
-                MenuItem { title: ((root.service != "gemini") ? "✓  " : "     ") + ("OpenAI"); activated => { root.pick-service("openai"); } }
-                MenuItem { title: ((root.service == "gemini") ? "✓  " : "     ") + ("Google Gemini"); activated => { root.pick-service("gemini"); } }
+                MenuItem { title: "OpenAI"; checkable: true; checked <=> root.c1; activated => { root.pick-service("openai"); } }
+                MenuItem { title: "Google Gemini"; checkable: true; checked <=> root.c2; activated => { root.pick-service("gemini"); } }
             }
-            MenuItem { title: ((root.speak) ? "✓  " : "     ") + ((Lang.zh ? "朗读回复" : "Speak replies")); activated => { root.toggle-speak(); } }
+            MenuItem { title: (Lang.zh ? "朗读回复" : "Speak replies"); checkable: true; checked <=> root.c3; activated => { root.toggle-speak(); } }
             Menu {
                 title: (Lang.zh ? "Live 聆听方式" : "Live listens");
-                MenuItem { title: ((root.listen == "always") ? "✓  " : "     ") + ((Lang.zh ? "一直聆听" : "All the time")); activated => { root.pick-listen("always"); } }
-                MenuItem { title: ((root.listen == "hold") ? "✓  " : "     ") + (Lang.zh ? "按住 " + root.talk-key + " 时" : "While " + root.talk-key + " is held"); activated => { root.pick-listen("hold"); } }
+                MenuItem { title: (Lang.zh ? "一直聆听" : "All the time"); checkable: true; checked <=> root.c4; activated => { root.pick-listen("always"); } }
+                MenuItem { title: Lang.zh ? "按住 " + root.talk-key + " 时" : "While " + root.talk-key + " is held"; checkable: true; checked <=> root.c5; activated => { root.pick-listen("hold"); } }
             }
             Menu {
                 title: (Lang.zh ? "较长任务交给" : "Longer jobs go to");
-                MenuItem { title: ((root.planner == "auto" || root.planner == "") ? "✓  " : "     ") + ((Lang.zh ? "自动" : "Automatic")); activated => { root.pick-planner("auto"); } }
-                MenuItem { title: ((root.planner == "claude-cli:opus") ? "✓  " : "     ") + ("Claude Opus (Claude Code)"); activated => { root.pick-planner("claude-cli:opus"); } }
-                MenuItem { title: ((root.planner == "openai:gpt-6.3-astra") ? "✓  " : "     ") + ("OpenAI gpt-6.3-astra"); activated => { root.pick-planner("openai:gpt-6.3-astra"); } }
+                MenuItem { title: (Lang.zh ? "自动" : "Automatic"); checkable: true; checked <=> root.c6; activated => { root.pick-planner("auto"); } }
+                MenuItem { title: "Claude Opus (Claude Code)"; checkable: true; checked <=> root.c7; activated => { root.pick-planner("claude-cli:opus"); } }
+                MenuItem { title: "OpenAI gpt-6.3-astra"; checkable: true; checked <=> root.c8; activated => { root.pick-planner("openai:gpt-6.3-astra"); } }
             }
             Menu {
                 title: (Lang.zh ? "模式" : "Mode");
-                MenuItem { title: ((root.mode == "drive") ? "✓  " : "     ") + ((Lang.zh ? "代操作：直接做" : "Drive: do it")); activated => { root.pick-mode("drive"); } }
-                MenuItem { title: ((root.mode == "guide") ? "✓  " : "     ") + ((Lang.zh ? "引导：指给我看" : "Guide: show me")); activated => { root.pick-mode("guide"); } }
-                MenuItem { title: ((root.mode == "dry-run") ? "✓  " : "     ") + ((Lang.zh ? "演练：什么都不按" : "Dry run: press nothing")); activated => { root.pick-mode("dry-run"); } }
+                MenuItem { title: (Lang.zh ? "代操作：直接做" : "Drive: do it"); checkable: true; checked <=> root.c9; activated => { root.pick-mode("drive"); } }
+                MenuItem { title: (Lang.zh ? "引导：指给我看" : "Guide: show me"); checkable: true; checked <=> root.c10; activated => { root.pick-mode("guide"); } }
+                MenuItem { title: (Lang.zh ? "演练：什么都不按" : "Dry run: press nothing"); checkable: true; checked <=> root.c11; activated => { root.pick-mode("dry-run"); } }
             }
             MenuItem { title: (Lang.zh ? "历史…" : "History…"); activated => { root.show-history(); } }
             MenuItem { title: (Lang.zh ? "设置（密钥与权限）…" : "Setup (key and permissions)…"); activated => { root.show-setup(); } }
             MenuItem { title: (Lang.zh ? "新会话（忘掉之前的请求）" : "New session (forget earlier requests)"); activated => { root.new-session(); } }
             Menu {
                 title: "Language / 语言";
-                MenuItem { title: ((!Lang.zh) ? "✓  " : "     ") + ("English"); activated => { root.pick-language("en"); } }
-                MenuItem { title: ((Lang.zh) ? "✓  " : "     ") + ("中文"); activated => { root.pick-language("zh"); } }
+                MenuItem { title: "English"; checkable: true; checked <=> root.c12; activated => { root.pick-language("en"); } }
+                MenuItem { title: "中文"; checkable: true; checked <=> root.c13; activated => { root.pick-language("zh"); } }
             }
-            MenuItem { title: ((root.at-login) ? "✓  " : "     ") + ((Lang.zh ? "登录时启动" : "Start at login")); activated => { root.toggle-at-login(); } }
+            MenuItem { title: (Lang.zh ? "登录时启动" : "Start at login"); checkable: true; checked <=> root.c14; activated => { root.toggle-at-login(); } }
             MenuSeparator {}
             MenuItem { title: (Lang.zh ? "停止（按两次 Esc）" : "Stop  (Esc twice)"); activated => { root.stop(); } }
             MenuSeparator {}

@@ -18,6 +18,7 @@
 
 mod decider;
 pub mod microphone;
+pub mod player;
 mod socket;
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -34,6 +35,7 @@ use updraft_core::live::{self, Event};
 use updraft_core::{decide, safety};
 
 pub use decider::Decider;
+pub use updraft_core::wire::Wire;
 use socket::{Read, Socket};
 
 enum Job {
@@ -53,6 +55,16 @@ struct Shared {
     mode: String,
     hold: bool,
     gate_for_me: bool,
+    /// Answers are spoken, not only shown.
+    speak: bool,
+    headphones: bool,
+    player: player::Player,
+    /// The service's message formats, and for Gemini the handle that carries a conversation on.
+    wire: Mutex<Wire>,
+    /// What a connection starts with: the instructions and the settings.
+    setup: (String, Settings, bool),
+    last_image: Mutex<Option<Instant>>,
+    voice_failed: AtomicBool,
     on_event: OnEvent,
     stopper: Arc<AtomicBool>,
     out: Mutex<Sender<Value>>,
@@ -104,6 +116,12 @@ impl Shared {
         self.connected.load(Ordering::SeqCst) && self.out.lock().unwrap().send(message).is_ok()
     }
 
+    /// Send what the wire made of one call; `make` must not send anything itself.
+    fn wired(&self, make: impl FnOnce(&Wire) -> Vec<Value>) -> bool {
+        let messages = make(&self.wire.lock().unwrap());
+        messages.into_iter().all(|message| self.send(message))
+    }
+
     fn job(&self, job: Job) {
         self.pending.fetch_add(1, Ordering::SeqCst);
         if self.jobs.lock().unwrap().send(job).is_err() {
@@ -142,8 +160,9 @@ impl Shared {
     /// Esc twice, or a spoken stop: drop what is running and what the model was about to say.
     fn halt(&self) {
         self.halted.store(true, Ordering::SeqCst);
+        self.player.clear();
         self.stopper.store(true, Ordering::SeqCst);
-        self.send(live::cancel_message());
+        self.wired(|wire| wire.cancel());
         self.emit("phase", "stopped");
         self.end("stopped (user): Stopped.");
     }
@@ -153,6 +172,7 @@ impl Shared {
         match ev {
             Event::Speech(true) => {
                 self.talking.store(true, Ordering::SeqCst);
+                self.player.clear(); // talking over it silences it
                 if self.pending.load(Ordering::SeqCst) > 0 {
                     self.stopper.store(true, Ordering::SeqCst); // talking over it stops what it was doing
                 }
@@ -178,7 +198,7 @@ impl Shared {
                 } else if live::is_stop(&said) {
                     self.halt();
                 } else if self.gate_for_me && self.hold {
-                    self.send(live::respond_message()); // they held the key: it was for us, no need to check
+                    self.wired(|wire| wire.respond()); // they held the key: it was for us, no need to check
                 } else if self.gate_for_me {
                     self.job(Job::ForMe(said));
                 }
@@ -194,7 +214,15 @@ impl Shared {
                     }
                 }
             }
-            Event::Audio(_) => {} // spoken answers are not built yet: the words are shown instead
+            Event::Audio(sound) => {
+                if self.speak && !self.halted.load(Ordering::SeqCst) {
+                    if let Err(why) = self.player.feed(&player::unbase64(&sound), live::RATE) {
+                        if !self.voice_failed.swap(true, Ordering::SeqCst) {
+                            self.emit("note", &format!("{why}: answers are shown, not spoken"));
+                        }
+                    }
+                }
+            }
             Event::Call(id, name, arguments) => {
                 self.calls.fetch_add(1, Ordering::SeqCst);
                 self.call_in_reply.store(true, Ordering::SeqCst);
@@ -247,16 +275,28 @@ impl Live {
         let (out, outgoing) = channel::<Value>();
         let (jobs, work) = channel::<Job>();
         let hold = cfg.text("live_listen") == "hold";
-        let gate_for_me = cfg.flag("live_for_me") && options.decider.is_some();
+        let wire = Wire::for_settings(cfg);
+        // Gemini answers as soon as the person pauses: there is no reply to hold back
+        let gate_for_me = cfg.flag("live_for_me") && options.decider.is_some() && wire.can_hold_reply();
+        let mic_rate = wire.mic_rate();
+        let speak = cfg.flag("live_voice");
+        let quit = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Shared {
             mode: cfg.text("mode").to_string(),
             hold,
             gate_for_me,
+            speak,
+            headphones: cfg.flag("live_headphones"),
+            player: player::Player::new(quit.clone()),
+            wire: Mutex::new(wire),
+            setup: (live::prompt(options.mac, cfg), cfg.clone(), !gate_for_me),
+            last_image: Mutex::new(None),
+            voice_failed: AtomicBool::new(false),
             on_event: options.on_event,
             stopper: agent.stopper(),
             out: Mutex::new(out),
             jobs: Mutex::new(jobs),
-            quit: Arc::new(AtomicBool::new(false)),
+            quit,
             connected: AtomicBool::new(false),
             halted: AtomicBool::new(false),
             talking: AtomicBool::new(false),
@@ -275,27 +315,16 @@ impl Live {
         });
         shared.emit("phase", "connecting");
 
-        let model = match cfg.text("live_model") {
-            "" => live::MODEL,
-            model => model,
-        };
-        let voice = match cfg.text("live_voice_name") {
-            "" => "marin",
-            voice => voice,
-        };
-        // Spoken answers are not built yet, so the session is asked for text whatever `live_voice` says.
-        let setup = live::session_update(&live::prompt(options.mac, cfg), false, voice, live::silence_ms(cfg), !gate_for_me, live::hearing_hint(cfg), cfg.flag("live_headphones"));
-        let url = live::address(model);
         let mut threads = Vec::new();
         let connection = shared.clone();
         let key = options.key;
-        threads.push(std::thread::Builder::new().name("updraft-live".into()).spawn(move || sessions(&connection, &url, &key, &setup, outgoing)).expect("thread"));
+        threads.push(std::thread::Builder::new().name("updraft-live".into()).spawn(move || sessions(&connection, &key, outgoing)).expect("thread"));
         let worker = shared.clone();
         let decider = options.decider;
         threads.push(std::thread::Builder::new().name("updraft-live-tools".into()).spawn(move || work_loop(&worker, agent, decider, work)).expect("thread"));
         if options.microphone {
             let ears = shared.clone();
-            if let Err(why) = microphone::listen(live::RATE, shared.quit.clone(), move |pcm| ears.on_microphone(pcm)) {
+            if let Err(why) = microphone::listen(mic_rate, shared.quit.clone(), move |pcm| ears.on_microphone(pcm)) {
                 shared.emit("note", &why);
             }
         }
@@ -315,7 +344,8 @@ impl Live {
         s.emit("phase", "off");
         s.end("stopped (user): Live is off");
         let count = |n: &AtomicU64| n.load(Ordering::SeqCst);
-        s.emit("note", &format!("live off; replies {}, tool calls {}, tokens in {} out {}", count(&s.replies), count(&s.calls), count(&s.tokens_in), count(&s.tokens_out)));
+        let voice = if s.speak { format!(", voice played {:.1} s", s.player.seconds_played()) } else { String::new() };
+        s.emit("note", &format!("live off; replies {}, tool calls {}, tokens in {} out {}{voice}", count(&s.replies), count(&s.calls), count(&s.tokens_in), count(&s.tokens_out)));
     }
 
     /// Has the connection given up for good?
@@ -340,6 +370,11 @@ impl Live {
         s.emit("phase", if down { "hearing" } else { "listening" });
     }
 
+    /// Is an answer still coming out of the speakers?
+    pub fn speaking(&self) -> bool {
+        self.shared.player.playing()
+    }
+
     pub fn halt(&self) {
         self.shared.halt();
     }
@@ -348,15 +383,19 @@ impl Live {
     pub fn say_text(&self, text: &str) {
         let s = &self.shared;
         s.words(text);
-        s.send(live::text_message(text));
-        if !s.halted.load(Ordering::SeqCst) {
-            s.send(live::respond_message());
-        }
+        let respond = !s.halted.load(Ordering::SeqCst);
+        s.wired(|wire| wire.text(text, respond));
     }
 
     /// Sound as if from the microphone: 16-bit mono at `live::RATE`.
     pub fn feed_audio(&self, pcm: Vec<u8>) {
-        self.shared.on_microphone(pcm);
+        let rate = self.shared.wire.lock().unwrap().mic_rate();
+        if rate == live::RATE {
+            return self.shared.on_microphone(pcm);
+        }
+        // the service wants another rate than the recording has
+        let sound = player::to_samples(&pcm, live::RATE, rate);
+        self.shared.on_microphone(sound.iter().flat_map(|s| ((s * 32767.0) as i16).to_le_bytes()).collect());
     }
 }
 
@@ -371,22 +410,25 @@ impl Shared {
         if !self.connected.load(Ordering::SeqCst) {
             return;
         }
-        if !self.hearing() {
+        // Our own voice coming out of the speakers must not be heard as the person talking.
+        let talking_over = self.hold && self.key_down.load(Ordering::SeqCst); // the key is held: that is the person
+        if !self.hearing() || (self.player.playing() && !self.headphones && !talking_over) {
             // Hold-to-talk with the key up: the service gets silence, never the room. Silence, not
             // nothing, so it still notices that the person stopped and ends the turn.
             pcm.fill(0);
         }
-        self.send(live::audio_message(&base64(&pcm)));
+        let sound = base64(&pcm);
+        self.wired(|wire| vec![wire.audio(&sound)]);
     }
 }
 
 /// Stay connected: a session ends after an hour at the latest, and networks drop.
-fn sessions(s: &Arc<Shared>, url: &str, key: &str, setup: &Value, outgoing: Receiver<Value>) {
+fn sessions(s: &Arc<Shared>, key: &str, outgoing: Receiver<Value>) {
     let mut failures = 0;
     let mut greeted = false;
     while !s.quit.load(Ordering::SeqCst) {
         let began = Instant::now();
-        let why = session(s, url, key, setup, &outgoing, &mut greeted);
+        let why = session(s, key, &outgoing, &mut greeted);
         s.connected.store(false, Ordering::SeqCst);
         if s.quit.load(Ordering::SeqCst) {
             return;
@@ -405,13 +447,41 @@ fn sessions(s: &Arc<Shared>, url: &str, key: &str, setup: &Value, outgoing: Rece
     }
 }
 
-fn session(s: &Arc<Shared>, url: &str, key: &str, setup: &Value, outgoing: &Receiver<Value>, greeted: &mut bool) -> String {
-    let mut socket = match Socket::open(url, key) {
+fn session(s: &Arc<Shared>, key: &str, outgoing: &Receiver<Value>, greeted: &mut bool) -> String {
+    let (prompt, cfg, respond) = &s.setup;
+    let (url, header, value, setup) = {
+        let mut wire = s.wire.lock().unwrap();
+        let model = match cfg.text("live_model") {
+            "" => wire.default_model(),
+            model => model,
+        };
+        let (url, header, value) = wire.address(model, key);
+        (url, header, value, wire.setup(prompt, cfg, s.speak, *respond, s.headphones))
+    };
+    let mut socket = match Socket::open(&url, header, &value) {
         Ok(socket) => socket,
         Err(why) => return why,
     };
-    if let Err(why) = socket.send(setup) {
+    if let Err(why) = socket.send(&setup) {
         return why;
+    }
+    // Gemini says when it is ready for sound; OpenAI is, as soon as the socket is open.
+    let ready_by = Instant::now() + Duration::from_secs(20);
+    while s.wire.lock().unwrap().gemini() {
+        match socket.read() {
+            Read::Message(message) => {
+                let mut wire = s.wire.lock().unwrap();
+                if wire.is_ready(&message) {
+                    break;
+                }
+                if let Some(Event::Error(code, why)) = wire.read(&message).into_iter().next() {
+                    return format!("{code}: {why}");
+                }
+            }
+            Read::Quiet if s.quit.load(Ordering::SeqCst) || Instant::now() > ready_by => return "the service did not get ready".into(),
+            Read::Quiet => {}
+            Read::Closed(why) => return why,
+        }
     }
     while outgoing.try_recv().is_ok() {} // nothing meant for an earlier connection
     {
@@ -421,7 +491,7 @@ fn session(s: &Arc<Shared>, url: &str, key: &str, setup: &Value, outgoing: &Rece
     }
     s.connected.store(true, Ordering::SeqCst);
     if !std::mem::replace(greeted, true) {
-        s.emit("note", "live on (text replies)");
+        s.emit("note", if s.speak { "live on (spoken replies)" } else { "live on (text replies)" });
     }
     s.emit("phase", "listening");
     loop {
@@ -436,7 +506,8 @@ fn session(s: &Arc<Shared>, url: &str, key: &str, setup: &Value, outgoing: &Rece
         }
         match socket.read() {
             Read::Message(message) => {
-                if let Some(ev) = live::read_event(&message) {
+                let events = s.wire.lock().unwrap().read(&message);
+                for ev in events {
                     s.on(ev);
                 }
             }
@@ -462,7 +533,7 @@ fn work_loop(s: &Arc<Shared>, mut agent: Agent, decider: Option<Decider>, work: 
             Job::ForMe(said) => {
                 let p = decider.as_ref().and_then(|d| d.ask(decide::FOR_ME, &said, None));
                 if p.is_none_or(|p| p >= 0.5) {
-                    s.send(live::respond_message()); // when the check itself fails, answer: silence is worse
+                    s.wired(|wire| wire.respond()); // when the check itself fails, answer: silence is worse
                 } else {
                     s.emit("phase", "listening");
                 }
@@ -470,10 +541,8 @@ fn work_loop(s: &Arc<Shared>, mut agent: Agent, decider: Option<Decider>, work: 
             Job::Call(id, name, arguments) => {
                 s.emit("phase", "working");
                 let (result, task) = tool(s, &mut agent, decider.as_ref(), &name, arguments);
-                s.send(live::tool_result_message(&id, &result));
-                if !s.halted.load(Ordering::SeqCst) {
-                    s.send(live::respond_message());
-                }
+                let respond = !s.halted.load(Ordering::SeqCst);
+                s.wired(|wire| wire.tool_result(&id, &name, &result, respond));
                 if let Some(text) = task {
                     s.job(Job::Task(text));
                 }
@@ -481,7 +550,8 @@ fn work_loop(s: &Arc<Shared>, mut agent: Agent, decider: Option<Decider>, work: 
             Job::Task(text) => {
                 let result = agent.run(&text);
                 let how = if result.ok { "finished" } else { "did not finish" };
-                s.send(live::text_message(&format!("[note from Updraft, not the person] The job you handed over {how}: {}", safety::clean(&result.summary, 300))));
+                let note = format!("[note from Updraft, not the person] The job you handed over {how}: {}", safety::clean(&result.summary, 300));
+                s.wired(|wire| wire.text(&note, false));
             }
         }
         s.pending.fetch_sub(1, Ordering::SeqCst);
@@ -569,18 +639,23 @@ fn show(s: &Arc<Shared>, agent: &mut Agent, glance: bool) -> Option<String> {
         Some(picture) => {
             static NUMBER: AtomicU64 = AtomicU64::new(0);
             let item = format!("img_{:06}", NUMBER.fetch_add(1, Ordering::SeqCst) + 1);
-            if s.send(live::image_message(&item, &picture, note.as_deref())) {
+            // Gemini takes one picture a second at most
+            let gap = s.wire.lock().unwrap().image_gap();
+            let wait = s.last_image.lock().unwrap().map(|at| gap.saturating_sub(at.elapsed())).unwrap_or_default();
+            std::thread::sleep(wait);
+            *s.last_image.lock().unwrap() = Some(Instant::now());
+            if s.wired(|wire| wire.image(&item, &picture, note.as_deref())) && s.wire.lock().unwrap().keeps_images() {
                 let mut state = s.state.lock().unwrap();
                 state.images.push(item);
                 while state.images.len() > live::KEEP_IMAGES {
                     let old = state.images.remove(0);
-                    s.send(live::forget_message(&old));
+                    s.wired(|wire| wire.forget(&old));
                 }
             }
         }
         None => {
             if let Some(note) = &note {
-                s.send(live::text_message(note)); // a desktop with no picture: the text alone
+                s.wired(|wire| wire.text(note, false)); // a desktop with no picture: the text alone
             }
         }
     }

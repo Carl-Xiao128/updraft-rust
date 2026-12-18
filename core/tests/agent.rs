@@ -429,3 +429,64 @@ fn open_finds_apps_by_name_and_never_a_shell() {
     assert_eq!(resolve_open("downloads", false, &apps, home).unwrap().1, ["path", "/Users/someone/Downloads"]);
     assert_eq!(resolve_open("https://example.com/a", false, &apps, home).unwrap().1[0], "url");
 }
+
+// ---- the tool server (mcp.rs): the same gate, driven by another program's model
+
+fn server(desk: FakeDesktop) -> (updraft_core::mcp::Server, State) {
+    let state = desk.state.clone();
+    let mut agent = Agent::new(settings("dry-run"), Box::new(desk), None);
+    agent.confirm = Some(Box::new(|_| true));
+    let mut server = updraft_core::mcp::Server::new(agent, "Mac");
+    server.settle = std::time::Duration::ZERO;
+    (server, state)
+}
+
+fn call(server: &mut updraft_core::mcp::Server, name: &str, arguments: serde_json::Value) -> (String, bool) {
+    let answer = server.handle(&json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": name, "arguments": arguments}})).unwrap();
+    let said: Vec<&str> = answer["result"]["content"].as_array().unwrap().iter().filter_map(|c| c["text"].as_str()).collect();
+    (said.join("\n"), answer["result"]["isError"].as_bool().unwrap())
+}
+
+#[test]
+fn tool_server_looks_acts_and_reports() {
+    let (mut s, state) = server(FakeDesktop::new(vec![at(el(1, "Button", "Send"), 10, 10, 90, 40), el(2, "Edit", "To"), el(3, "Edit", "Body")]));
+    let hello = s.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})).unwrap();
+    assert_eq!(hello["result"]["protocolVersion"], "2025-03-26");
+    assert!(s.handle(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_none());
+    let listed = s.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 9);
+    let (seen, bad) = call(&mut s, "look", json!({}));
+    assert!(!bad && seen.contains("ELEMENTS:") && seen.contains("Send"), "{seen}");
+    let (said, bad) = call(&mut s, "click", json!({"element": 1, "expect": "Send"}));
+    assert!(!bad && said.contains("FOUND in") && said.contains("CHANGED:"), "{said}");
+    assert_eq!(calls(&state), ["click 50 25 left false"]);
+    let (said, bad) = call(&mut s, "press_keys", json!({"keys": "cmd + s", "look_after": false}));
+    assert!(!bad && !said.contains("ELEMENTS:"), "{said}");
+    let (said, bad) = call(&mut s, "click", json!({"x": 5}));
+    assert!(bad && said.contains("element number"), "{said}");
+    assert_eq!(s.handle(&json!({"jsonrpc": "2.0", "id": 3, "method": "nope"})).unwrap()["error"]["code"], -32601);
+}
+
+#[test]
+fn tool_server_keeps_the_gate_and_the_stop() {
+    let mut secret = el(1, "Edit", "Password");
+    secret.password = true;
+    let (mut s, state) = server(FakeDesktop::new(vec![secret, el(2, "Edit", "Name"), el(3, "Button", "OK")]));
+    let (said, bad) = call(&mut s, "type_text", json!({"text": "hunter2", "element": 1}));
+    assert!(bad && calls(&state).is_empty(), "{said}");
+    assert!(!said.contains("hunter2") || said.to_lowercase().contains("refused"), "{said}");
+    let (said, _) = call(&mut s, "read_text", json!({"element": 1}));
+    assert!(said.contains("not read"), "{said}");
+    // the person says no to the question the gate asks
+    s.agent.confirm = Some(Box::new(|_| false));
+    let (said, bad) = call(&mut s, "open_target", json!({"target": "https://example.com/"}));
+    assert!(bad && calls(&state).is_empty(), "{said}");
+    // Esc twice: nothing acts until the person says to go on
+    s.agent.confirm = Some(Box::new(|_| true));
+    s.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (said, bad) = call(&mut s, "click", json!({"element": 3}));
+    assert!(bad && said.starts_with("STOPPED") && calls(&state).is_empty(), "{said}");
+    call(&mut s, "resume", json!({}));
+    let (_, bad) = call(&mut s, "click", json!({"element": 3}));
+    assert!(!bad && calls(&state).len() == 1);
+}

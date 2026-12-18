@@ -101,6 +101,11 @@ extern "C" fn callback(_proxy: *mut c_void, kind: u32, event: *mut c_void, refco
     event
 }
 
+/// Does macOS let this program hear keys pressed in other programs (Input Monitoring)?
+pub fn allowed() -> bool {
+    unsafe { CGPreflightListenEventAccess() }
+}
+
 /// Report every key going down or up to `on_key(code, down)`, from a thread of its own, for as long
 /// as the program runs. False when macOS does not allow it (Input Monitoring).
 pub fn watch(on_key: impl Fn(u16, bool) + Send + 'static) -> bool {

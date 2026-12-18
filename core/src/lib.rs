@@ -9,10 +9,14 @@ pub mod decide;
 pub mod desktop;
 pub mod frame;
 pub mod grammar;
+pub mod history;
 pub mod instant;
 pub mod live;
+pub mod mcp;
 pub mod providers;
 pub mod safety;
+pub mod setup;
+pub mod wire;
 
 /// Python's `round`: to the nearest whole number, halves to the even one.
 pub(crate) fn round_half_even(x: f64) -> i64 {

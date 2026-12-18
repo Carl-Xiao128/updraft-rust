@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use updraft_core::agent::Agent;
 use updraft_core::config;
 use updraft_core::desktop::{Desktop, FakeDesktop};
-use updraft_core::live::{RATE, RECIPIENT};
+use updraft_core::live::RATE;
 use updraft_core::safety::MODES;
 use updraft_live::{Decider, Live, Options};
 
@@ -56,17 +56,25 @@ pub fn live(args: &[String]) -> Result<bool, String> {
             "--say" => say = Some(rest.next().ok_or("--say needs the request in quotes")?.clone()),
             "--wav" => wav = Some(wav_sound(rest.next().ok_or("--wav needs a file")?)?),
             "--yes" => agree = true,
+            "--service" => {
+                let service = rest.next().filter(|s| ["openai", "gemini"].contains(&s.as_str())).ok_or("--service is openai or gemini")?;
+                cfg.set("live_provider", serde_json::json!(service));
+            }
+            "--voice" => cfg.set("live_voice", serde_json::json!(true)),
             "--real" => real = true,
             other => return Err(format!("live has no option {other}")),
         }
     }
-    let key = config::get_key("openai");
+    let wire = updraft_live::Wire::for_settings(&cfg);
+    let recipient = wire.recipient();
+    let key = config::get_key(wire.key_name());
     if key.is_empty() {
-        return Err("Live needs an OpenAI key: OPENAI_API_KEY in the environment or in ~/.updraft/.env".into());
+        let name = config::key_env(wire.key_name()).unwrap_or_default();
+        return Err(format!("Live with {recipient} needs a key: {name} in the environment or in ~/.updraft/.env"));
     }
     let scripted = say.is_some() || wav.is_some();
     let what = if scripted { "the screen" } else { "the microphone and the screen" };
-    if !agree && !cfg.list("consent").iter().any(|who| who == RECIPIENT) && !crate::yes_or_no(&format!("Share {what} with {RECIPIENT} while Live is on?")) {
+    if !agree && !cfg.list("consent").iter().any(|who| who == recipient) && !crate::yes_or_no(&format!("Share {what} with {recipient} while Live is on?")) {
         return Err("not shared: Live was not started".into());
     }
 
@@ -77,7 +85,7 @@ pub fn live(args: &[String]) -> Result<bool, String> {
         println!("(pretend desktop: nothing is captured or pressed; the model gets a list of controls and no picture)");
         Box::new(FakeDesktop::new(crate::pretend_controls()))
     };
-    println!("mode: {}   listening: {}", cfg.text("mode"), if cfg.text("live_listen") == "hold" { "while the talk key is held" } else { "always" });
+    println!("service: {recipient}   mode: {}   listening: {}", cfg.text("mode"), if cfg.text("live_listen") == "hold" { "while the talk key is held" } else { "always" });
     let planner = updraft_models::make(cfg.text("provider"), &cfg).ok(); // for jobs handed over with `task`
     let mut agent = Agent::new(cfg.clone(), desk, planner);
     agent.confirm = Some(Box::new(crate::yes_or_no));
@@ -93,7 +101,7 @@ pub fn live(args: &[String]) -> Result<bool, String> {
             let _ = ended.lock().unwrap().send(kind.to_string());
         }
     });
-    let decider = Some(Decider::new(&key, cfg.text("decide_model")));
+    let decider = Decider::for_settings(&cfg);
     let session = Arc::new(Live::start(&cfg, agent, Options { key, decider, on_event, microphone: !scripted, mac: cfg!(target_os = "macos") }));
 
     let until = Instant::now() + Duration::from_secs(20);
@@ -123,6 +131,12 @@ pub fn live(args: &[String]) -> Result<bool, String> {
             }
         }
         let outcome = results.recv_timeout(Duration::from_secs(120));
+        // let a spoken answer finish before the session goes
+        let finish_by = Instant::now() + Duration::from_secs(30);
+        std::thread::sleep(Duration::from_millis(300));
+        while session.speaking() && Instant::now() < finish_by {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         session.stop();
         return outcome.map(|_| true).map_err(|_| "no answer came within two minutes".into());
     }

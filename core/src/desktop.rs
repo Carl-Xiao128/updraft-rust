@@ -86,6 +86,11 @@ pub trait Desktop: Send {
     fn focus_info(&mut self) -> Option<(String, String)> {
         None
     }
+    /// The text a control holds (a field, a document), or the one with the keyboard when no
+    /// element is given. None: the system cannot say. Callers never ask for a password field.
+    fn read(&mut self, _e: Option<&Element>, _limit: usize) -> Option<String> {
+        None
+    }
     fn still_there(&mut self, e: &Element) -> bool;
     fn modifiers_held(&mut self) -> bool;
     fn fingerprint(&mut self) -> Option<Fingerprint> {

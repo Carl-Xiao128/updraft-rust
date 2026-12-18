@@ -178,14 +178,49 @@ pub fn read_env_file(file: &Path) -> HashMap<String, String> {
     found
 }
 
-/// A key from the environment, else from ~/.updraft/.env. (The Python version also looks in the
-/// system's credential store; this version does not yet.)
+/// A key from the environment, else from Updraft's `.env`, else from the system's credential store
+/// (where the Python version's setup window keeps it).
 pub fn get_key(vendor: &str) -> String {
     let Some(env) = key_env(vendor) else {
         return String::new();
     };
-    match std::env::var(env) {
-        Ok(value) if !value.is_empty() => value,
-        _ => read_env_file(&home().join(".env")).remove(env).unwrap_or_default(),
+    if let Ok(value) = std::env::var(env) {
+        if !value.is_empty() {
+            return value;
+        }
     }
+    match read_env_file(&home().join(".env")).remove(env) {
+        Some(value) if !value.is_empty() => value,
+        _ => stored_key(vendor),
+    }
+}
+
+/// May the system's credential store be asked? Not when Updraft's folder was set by hand: that is
+/// a test or a second setup, and it must not reach into the person's own store.
+pub fn uses_system_store() -> bool {
+    std::env::var_os("UPDRAFT_HOME").is_none_or(|dir| dir.is_empty())
+}
+
+/// The key the Python version kept in the macOS Keychain (service "updraft"). Asked once per
+/// vendor in a run: macOS may show its own question the first time.
+fn stored_key(vendor: &str) -> String {
+    use std::sync::{Mutex, OnceLock};
+    static FOUND: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    if !cfg!(target_os = "macos") || !uses_system_store() {
+        return String::new();
+    }
+    let mut found = FOUND.get_or_init(Default::default).lock().unwrap();
+    if let Some(key) = found.get(vendor) {
+        return key.clone();
+    }
+    let key = std::process::Command::new("/usr/bin/security")
+        .args(["find-generic-password", "-s", "updraft", "-a", vendor, "-w"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_default();
+    found.insert(vendor.to_string(), key.clone());
+    key
 }

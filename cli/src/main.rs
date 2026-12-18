@@ -4,6 +4,7 @@
 //! pressed, whatever the mode. The model, the safety gate and the loop are the real ones.
 
 mod live;
+mod mcp;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
@@ -43,6 +44,8 @@ fn main() -> ExitCode {
         Some("doctor") => doctor(),
         Some("look") => look(&args[1..]),
         Some("live") => live::live(&args[1..]),
+        Some("decide") => decide(&args[1..]),
+        Some("mcp") => mcp::serve(&args[1..]),
         Some("--version" | "-V") => {
             println!("updraft-rs {}", env!("CARGO_PKG_VERSION"));
             Ok(true)
@@ -165,6 +168,30 @@ fn set(args: &[String]) -> Result<bool, String> {
     config::save(&cfg).map_err(|e| format!("the settings could not be saved: {e}"))?;
     println!("{name} = {}", cfg.values[name.as_str()]);
     Ok(true)
+}
+
+/// `decide [--service openai|gemini] "QUESTION" ["TEXT"]`: put one yes/no question to the small
+/// checking model, to see that it answers. Nothing from the screen is sent.
+fn decide(args: &[String]) -> Result<bool, String> {
+    let mut cfg = config::load();
+    let mut words = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--service" => cfg.set("decide_provider", serde_json::json!(rest.next().ok_or("--service is openai or gemini")?)),
+            other => words.push(other.to_string()),
+        }
+    }
+    let question = words.first().ok_or("decide needs a question in quotes")?;
+    let decider = updraft_live::Decider::for_settings(&cfg).ok_or("there is no key for the checking model")?;
+    let started = std::time::Instant::now();
+    let p = decider.ask(question, words.get(1).map_or("", String::as_str), None);
+    let took = started.elapsed().as_millis();
+    match p {
+        Some(p) => println!("{}: {} ({p:.2}) in {took} ms", decider.recipient(), updraft_core::decide::verdict(Some(p))),
+        None => println!("{}: no usable answer in {took} ms", decider.recipient()),
+    }
+    Ok(p.is_some())
 }
 
 fn doctor() -> Result<bool, String> {

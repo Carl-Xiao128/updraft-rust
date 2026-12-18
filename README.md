@@ -48,8 +48,49 @@ and saved it while the panel listed the steps.
 Not tried: the Live switch, the question bar, Stop, the mode picker, Esc twice, that the model's
 pictures really leave the panel out.
 
-Not built: the menu bar item, the Live bar, the setup window, history, the on-screen overlay
-(point, box, arrow and the reply bubble), start at login, one instance at a time.
+### The rest of the interface (second part)
+
+All drawn with Slint, in `app/src/panel.rs`; `updraft-app --live`, `--history` and `--setup` open
+them at start.
+
+| Piece | What it is | Tried |
+|---|---|---|
+| Live bar | Strip at the top of the screen while Live is on: what Live is doing, the mode, Stop and Off | Shown against OpenAI on the pretend desktop: Connecting, Hold right option to talk, Working |
+| Menu bar item | Show panel, Live, Live listens, Longer jobs go to, Mode, History, Setup, New session, Stop, Quit | Icon and menu seen; the entries were not clicked |
+| Overlay | Where the agent is acting, and in guide mode points, boxes and arrows, on a see-through window that lets clicks through | A box and a point with labels, in guide mode on the pretend desktop |
+| History | Every request written to `history.jsonl` (the file the Python version uses) and a window to browse it | One request recorded and listed; unit test |
+| Setup | The OpenAI key (checked with OpenAI, kept in `.env`, owner-only), the planner, the permissions with a button to each settings page | Window seen; saving is unit-tested, never done with a real key |
+| Panel | Fold button, right-click menu, earlier requests remembered within a session | Fold and unfold clicked |
+
+Not tried: the bar's and menu's buttons, an arrow, that clicks really pass through the overlay,
+more than one screen, the right-click menu, the key check against OpenAI from the window, the
+permission buttons.
+
+
+### Spoken answers and Gemini (third part)
+
+- **Spoken answers** (`live/src/player.rs`, setting `live_voice`, menu "Speak replies"): the
+  model's voice goes to the speakers; talking over it or Stop silences it; while it plays the
+  microphone is sent as silence unless headphones are set or the talk key is held.
+- **Gemini Live** (`core/src/wire.rs`, setting `live_provider = gemini`, menu "Live service"):
+  both services sit behind one `Wire`, a port of `livewire.py`. Gemini wants 16 kHz sound, sends
+  JSON in binary frames, says when it is ready, takes one picture a second, and always answers
+  aloud (the words are shown from its transcript when spoken answers are off).
+- **Gemini checks** (`decide_provider`): the same yes/no questions put to Google's model.
+- `updraft-rs live --service gemini --voice`, and `updraft-rs decide "QUESTION" "TEXT"` to try
+  the checking model by itself.
+
+Tried, all on the pretend desktop against the real services: OpenAI spoke one sentence (the
+speakers took 1.8 s of sound); Gemini acted on a typed request, on a recorded spoken request, and
+spoke one sentence (1.4 s); both checking models answered yes and no correctly.
+
+Not tried: whether the voice is pleasant to listen to (nobody listened), talking over a spoken
+answer, the echo guard with real speakers and a real microphone, Gemini with a live microphone or
+on the real screen, Gemini sessions past the 10-minute socket limit (resumption), the two new menu
+entries, saving a Gemini key in the setup window.
+
+Not built: the "for me?" check with Gemini (it cannot hold a reply), Traditional to Simplified
+Chinese for what is heard.
 
 ## Stage 4: Live (`live/`, and `core/src/live.rs`, `core/src/decide.rs`)
 
@@ -155,3 +196,50 @@ settings folder.
 - `anthropic:` has not been run against the real service (no API key was at hand).
 - Nothing has been compiled or run on Windows.
 - `clippy` has not been run.
+
+### The rest (fourth part)
+
+| Piece | Where | Tried | Not tried |
+|---|---|---|---|
+| One instance | `app/src/system.rs` (the same `app.lock` the Python app takes) | a second copy refused to start | against a running Python app |
+| Start at login | menu "Start at login", a LaunchAgent file | the file's contents (unit test) | switching it on, a real login |
+| Keychain keys | `config::get_key`: environment, `.env`, then the Keychain (service `updraft`) | nothing: it would read the real Keychain | all of it |
+| Frameless panel | rounded, no title bar, moved by its title | seen; dragged 200 left and 100 down with the real mouse, landed exactly | resizing (it has no edge to pull) |
+| Ask key | `ask_key` (F9): panel forward, unfolded, cursor in the request box | F9 unfolded the panel and the box showed the cursor | typing straight after it |
+| Chinese | `Lang.zh` in every window, menu "Language / 语言" | panel and setup window seen in Chinese | switching while running; text that comes from Rust (permission names, notes) stays English |
+| Edge glow | the overlay lights the screen's edges while working (amber) or hearing (green), setting `edge_glow` | seen amber and pulsing during a request, gone after | green while hearing |
+| Tool server | `updraft-rs mcp` (`core/src/mcp.rs`), nine tools, the same gate | protocol and tools on the pretend desktop; `look` and `read_text` on the real screen; unit tests for the password refusal, a "no" from the person, Esc twice | a real client (Claude Code), any action on the real screen, the confirmation dialog |
+
+The tool server leaves out, against Python: `look` with zoom and the system's change events. Its
+question to the person is a system dialog on macOS; elsewhere it answers no.
+
+Still not built: speech recognition on this computer (the voice path without Live; it needs a
+speech model of about 470 MB), the animated voice capsule (the Live bar stands in for it), and on
+Windows the keyboard watch, the menu's start at login and the tool server's question dialog.
+
+### The interface, matched to the Python one (fifth part)
+
+The Python interface was read as the specification and the Rust one changed to match.
+
+| Part | Now | Checked |
+| --- | --- | --- |
+| Record panel | Not a control window any more. It comes up when the talk key goes down, when Live hears speech, or when a request arrives; it lists the request, at most nine steps, what was said and the result; it goes `panel_seconds` (60) after the result. Moves by dragging, folds by the arrow or a double click. Logic in `app/src/record.rs`. | Unit tests for when it shows and goes. Run on the pretend desktop with the stay set to 8 s: off the screen at start, up during the request, gone within 10 s of the result. Also seen with Live (OpenAI, typed request). |
+| Keyboard focus | Floating windows are made once and then put up and taken down with `orderFrontRegardless` / `orderOut:`, so the program the person is in keeps the keyboard. | The frontmost program stayed the same at start, during a request and after it. |
+| Ask box | Its own small window, from the ask key (F9) or "Ask…" first in the menu. Enter sends, Esc closes and hands the keyboard back. | F9, typed two letters, Esc, on the real desktop in dry-run. Sending from it, and the menu entry, not tried. |
+| Questions | Their own card with Yes / No; no answer in 60 s is a no. | Seen on screen with the countdown. Buttons not clicked. |
+| Capsule | Bottom centre, with the state word and a line of detail; stays away while Live is on (the Live bar says it). | Seen (waiting, problem). No spectrum bars while listening: not built. |
+| Edge light | Red and pink while hearing, many colours while working, green or red for 1.8 s at the end. | Working and the green end seen. Hearing not seen. |
+
+The panel, card and setup window were then tried by hand with the real mouse on a test copy:
+"Yes" on the question card (the consent was saved and the request went on), dragging the panel,
+folding it by a double click and unfolding by the arrow, and its right-click menu.
+
+The setup window now follows the Python one: two service tiles with "key saved" marks, the key
+box, the permissions with "Open settings", "Check again" and "Restart Updraft" (when run from the
+bundle), planner chips, an "Advanced" Live model box, and "Finish and turn Live on". Seen and
+clicked on a test copy with scratch settings: service tile, planner chip, Advanced, drag, close.
+Not tried: saving a key through it, "Restart Updraft", and "Finish and turn Live on".
+
+Still different from Python: the capsule has no spectrum bars while listening, and the dot has
+no ripple. On Windows the Rust app has never been run; its floating windows fall back to plain
+show and hide there, and the talk key, the ask key and start at login are macOS only so far.

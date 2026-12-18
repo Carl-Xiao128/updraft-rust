@@ -253,6 +253,14 @@ pub fn at_point(x: i64, y: i64) -> (String, String, bool) {
 }
 
 /// The control that has the keyboard.
+/// The text a control holds; None for a secure field or a control with no text value.
+pub fn value(control: &Cf) -> Option<String> {
+    if Facts::of(control).secure() {
+        return None;
+    }
+    attribute(control, "AXValue").and_then(|v| v.string())
+}
+
 pub fn focused() -> Option<Cf> {
     attribute(&system_wide()?, "AXFocusedUIElement")
 }

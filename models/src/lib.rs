@@ -47,3 +47,21 @@ pub fn make(spec: &str, cfg: &Settings) -> Result<Box<dyn Provider>, ProviderErr
         _ => return Err(ProviderError(format!("unknown provider {}", py_repr(&spec)))),
     })
 }
+
+/// Ask a key's own service whether the key is good: ("ok" | "refused" | "unreachable", why).
+pub fn check_key(vendor: &str, key: &str) -> (&'static str, String) {
+    use updraft_core::setup;
+    let key = key.trim();
+    let service = if vendor == "gemini" { "Google" } else { "OpenAI" };
+    let Some((address, header, value)) = setup::check_request(vendor, key) else {
+        return ("refused", "unknown service".into());
+    };
+    if !setup::looks_like_key(key) {
+        return ("refused", "that does not look like a key".into());
+    }
+    match http::agent().get(address).set(header, &value).timeout(std::time::Duration::from_secs(12)).call() {
+        Ok(response) => setup::verdict(service, response.status()),
+        Err(ureq::Error::Status(status, _)) => setup::verdict(service, status),
+        Err(ureq::Error::Transport(error)) => ("unreachable", http::transport_kind(&error)),
+    }
+}

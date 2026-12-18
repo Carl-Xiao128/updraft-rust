@@ -29,6 +29,19 @@ use updraft_core::frame::Frame;
 use elements::Facts;
 use ffi::Cf;
 
+/// Open System Settings on the page for one of the permissions `checks` lists, by its name there.
+/// The address is fixed here, never taken from anywhere else.
+pub fn open_privacy(name: &str) {
+    let page = match name {
+        "Accessibility" => "Privacy_Accessibility",
+        "Screen Recording" => "Privacy_ScreenCapture",
+        "Input Monitoring" => "Privacy_ListenEvent",
+        "Microphone" => "Privacy_Microphone",
+        _ => return,
+    };
+    let _ = Command::new("open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{page}")).spawn();
+}
+
 /// The main screen, in points.
 pub fn screen_size() -> (i64, i64) {
     screen::screen_size()
@@ -61,6 +74,7 @@ pub fn checks(ask: bool) -> Vec<(bool, &'static str, String)> {
             "Screen Recording: see other programs' windows",
             format!("{} Without it screenshots show only the desktop picture.", fix("Screen & System Audio Recording")),
         ),
+        (keys::allowed(), "Input Monitoring: the talk key and Esc twice", fix("Input Monitoring")),
     ]
 }
 
@@ -234,6 +248,15 @@ impl Desktop for MacDesktop {
         let facts = Facts::of(&control);
         let kind = facts.kind();
         Some((kind.strip_suffix("Control").unwrap_or(kind).to_string(), facts.name().chars().take(80).collect()))
+    }
+
+    fn read(&mut self, e: Option<&Element>, limit: usize) -> Option<String> {
+        let held = match e {
+            Some(e) if e.password => None,
+            Some(e) => elements::value(self.controls.get(&e.id)?),
+            None => elements::value(&elements::focused().filter(|_| trusted())?),
+        }?;
+        Some(held.chars().take(limit).collect())
     }
 
     fn still_there(&mut self, e: &Element) -> bool {

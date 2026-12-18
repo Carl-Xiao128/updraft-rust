@@ -21,10 +21,11 @@ pub enum Read {
 
 impl Socket {
     /// Connect and check the service's certificate against the certificates this computer trusts.
-    pub fn open(url: &str, key: &str) -> Result<Socket, String> {
+    /// The key travels in `header`, never in the address.
+    pub fn open(url: &str, header: &'static str, value: &str) -> Result<Socket, String> {
         let mut request = url.into_client_request().map_err(|e| format!("bad address: {e}"))?;
-        let bearer = format!("Bearer {key}").parse().map_err(|_| "the key has characters a header cannot carry".to_string())?;
-        request.headers_mut().insert("Authorization", bearer);
+        let value = value.parse().map_err(|_| "the key has characters a header cannot carry".to_string())?;
+        request.headers_mut().insert(header, value);
         let host = request.uri().host().ok_or("the address has no host")?.to_string();
         let address = (host.as_str(), 443).to_socket_addrs().map_err(|e| format!("{host} was not found: {e}"))?.next().ok_or("no address")?;
         let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(15)).map_err(|e| format!("no connection: {e}"))?;
@@ -48,7 +49,12 @@ impl Socket {
     pub fn read(&mut self) -> Read {
         match self.0.read() {
             Ok(Message::Text(text)) => serde_json::from_str(text.as_str()).map_or(Read::Quiet, Read::Message),
-            Ok(Message::Close(_)) => Read::Closed("the service closed the session".into()),
+            // Google sends its JSON in binary frames
+            Ok(Message::Binary(bytes)) => serde_json::from_slice(&bytes).map_or(Read::Quiet, Read::Message),
+            Ok(Message::Close(frame)) => Read::Closed(match frame {
+                Some(frame) if !frame.reason.is_empty() => format!("the service closed the session: {}", frame.reason.chars().take(200).collect::<String>()),
+                _ => "the service closed the session".into(),
+            }),
             Ok(_) => Read::Quiet,
             Err(Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Read::Quiet,
             Err(e) => Read::Closed(e.to_string()),

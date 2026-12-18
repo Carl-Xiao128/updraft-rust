@@ -1,0 +1,1 @@
+This is macOS. Shortcuts use cmd where Windows uses ctrl: cmd+s, cmd+c, cmd+v, cmd+t, cmd+w, cmd+q, cmd+tab; cmd+space opens Spotlight. `option` is alt. Apps are opened by name, for example open "Safari" or open "Notes".

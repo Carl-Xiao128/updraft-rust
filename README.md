@@ -5,31 +5,67 @@ so the two can be compared. Until a stage is listed as done here, the Python ver
 
 | Stage | Part | State |
 |---|---|---|
-| 1 | Command grammar and safety gate (`core`) | done; agrees with Python on every generated case |
-| 2 | Settings, planner models, the agent loop, command line | not started |
+| 1 | Command grammar and safety gate | done; agrees with Python on every generated case |
+| 2 | Settings, instant commands, screen maths, the agent loop, planner models, command line | done on a pretend desktop; agrees with Python on every generated case |
 | 3 | macOS layer: screen, controls, keys and mouse | not started |
 | 4 | Live: OpenAI and Gemini, microphone, decision checks | not started |
 | 5 | Interface: menu bar, side panel, Live bar, setup, history | not started |
 | 6 | Windows layer and packaging | not started |
 
-## Build and test
+Until stage 3 there is no system layer: the Rust version cannot see or touch a real screen.
 
-Needs Rust 1.80 or newer (`brew install rustup && rustup default stable`).
+## Layout
+
+- `core/`: no system access and no network. `grammar`, `safety`, `instant`, `frame` (picture and
+  screen positions), `desktop` (the interface a system layer implements, and the pretend desktop),
+  `config`, `providers` (the interface, the demo and the scripted model), `agent` (the loop).
+- `models/`: planner models that reach a service: Claude Code (`claude-cli:`), anything that
+  speaks OpenAI chat completions (`openai:`, `openrouter:`, `ollama:`, `compatible:`) and the
+  Anthropic API (`anthropic:`).
+- `cli/`: the `updraft-rs` command.
+- `parity.py`: runs the same cases through Python and Rust and reports every difference.
+
+## Build, test, try
+
+Needs Rust 1.82 or newer (`brew install rustup && rustup default stable`).
 
 ```
 cargo test --manifest-path rust/Cargo.toml                 # the Python tests for these parts, as Rust tests
-cargo build --release --manifest-path rust/Cargo.toml      # builds the `parity` program
-.venv/bin/python rust/parity.py --cases 60000              # every case through Python and Rust; exit 0 when none differ
+cargo build --release --manifest-path rust/Cargo.toml      # builds `updraft-rs` and the `parity` program
+.venv/bin/python rust/parity.py --cases 40000              # every case through Python and Rust; exit 0 when none differ
+
+rust/target/release/updraft-rs doctor
+rust/target/release/updraft-rs run "type hello into the editor" --mode dry-run
 ```
 
+`updraft-rs run` uses the settings and keys of the Python version (`~/.updraft`), the real planner
+model and the real safety gate, on a pretend desktop: a list of four controls, no picture, and
+nothing is pressed whatever the mode.
+
 `parity.py` builds its cases from the lines the Python tests use plus random mixes of the same
-pieces (commands, key combinations, targets to open, window and control names), and compares
-the full answer: the parsed action, the gate's outcome, its reason text and whether it counts as routine.
+pieces, and compares the full answer: parsed actions, the gate's outcome and reason, instant
+commands, picture sizes and positions, the element list and the instructions sent to the model,
+and whole agent runs with a scripted model (result, every step, every action that reached the
+desktop, every prompt, every question asked). It keeps the Python side away from the real
+settings folder.
 
 ## Where Rust differs from Python, on purpose
 
 - **Digits.** Only ASCII digits are numbers. Python also reads digits of other scripts (`９`, `٣`)
-  as coordinates and element numbers; the Rust version answers those lines with an error.
+  as coordinates, element numbers and scroll amounts; the Rust version answers those with an
+  error, or sends the request to the model.
 - **Very large numbers.** A coordinate beyond 64 bits is an error, not a huge integer.
 - **Malformed web addresses.** `open "http://[::1"` makes Python's `urlsplit` raise inside the gate;
   the Rust gate refuses it as a malformed address.
+- **Settings file.** Saving keeps names this version does not know; Python drops them.
+- **Keys.** Read from the environment and `~/.updraft/.env`. The system's credential store
+  (Keychain, Credential Manager) is not read yet.
+- **Timing log.** Written to `~/.updraft/logs-rs`, one file per UTC day (Python: local day).
+- **Claude Code.** The instructions file is `system-rs-*.txt`, apart from Python's `system-*.txt`.
+  A reply's program is stopped when the answer is complete instead of being left to finish.
+
+## Not checked
+
+- `anthropic:` has not been run against the real service (no API key was at hand).
+- Nothing has been compiled or run on Windows.
+- `clippy` has not been run.

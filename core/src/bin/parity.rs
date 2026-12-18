@@ -3,8 +3,81 @@
 use std::io::{self, BufRead, Write};
 
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+use updraft_core::agent::Agent;
+use updraft_core::config::Settings;
+use updraft_core::desktop::{describe, Element, FakeDesktop};
+use updraft_core::frame::{resized_size, tier, Frame};
 use updraft_core::grammar::{parse_keys, parse_line, Action, LineSplitter};
+use updraft_core::instant::Matcher;
+use updraft_core::providers::{system_prompt, Script};
 use updraft_core::safety::{check, clean, scrub, went_wrong, Context};
+
+fn elements(v: &Value) -> Vec<Element> {
+    let int = |v: &Value| v.as_i64().unwrap_or(0);
+    v.as_array()
+        .map(|list| {
+            list.iter()
+                .map(|e| Element {
+                    id: e["id"].as_u64().unwrap_or(0),
+                    kind_name: e["type"].as_str().unwrap_or("").to_string(),
+                    name: e["name"].as_str().unwrap_or("").to_string(),
+                    left: int(&e["box"][0]),
+                    top: int(&e["box"][1]),
+                    right: int(&e["box"][2]),
+                    bottom: int(&e["box"][3]),
+                    password: e["password"].as_bool().unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One whole run of the agent on the pretend desktop with a scripted model.
+fn agent_run(case: &Value) -> Value {
+    let text = |key: &str| case.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let desk = FakeDesktop::new(elements(&case["elements"])).with(|f| {
+        f.process = text("process");
+        f.title = text("title");
+        f.focus_password = case["focus_password"].as_bool().unwrap_or(false);
+        f.value_ok = case["value_ok"].as_bool().unwrap_or(true);
+        f.user_moves_after = case["user_moves_after"].as_u64().map(|n| n as usize);
+        if let Some(under) = case["under"].as_array() {
+            f.under = (under[0].as_str().unwrap_or("").into(), under[1].as_str().unwrap_or("").into(), under[2].as_bool().unwrap_or(false));
+        }
+    });
+    let state = desk.state.clone();
+    let replies: Vec<&str> = case["replies"].as_array().map(|r| r.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let mut script = Script::new(&replies);
+    if let Some(who) = case["recipient"].as_str() {
+        script = script.sent_to(who);
+    }
+    let prompts = script.prompts.clone();
+    let mut agent = Agent::new(Settings::with(case["cfg"].clone()), Box::new(desk), Some(Box::new(script)));
+    agent.waits = false;
+    agent.history = case["history"]
+        .as_array()
+        .map(|h| h.iter().map(|qa| (qa[0].as_str().unwrap_or("").to_string(), qa[1].as_str().unwrap_or("").to_string())).collect())
+        .unwrap_or_default();
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    if let Some(yes) = case["confirm"].as_bool() {
+        let asked = asked.clone();
+        agent.confirm = Some(Box::new(move |q| {
+            asked.lock().unwrap().push(q.to_string());
+            yes
+        }));
+    }
+    if let Some(yes) = case["consent"].as_bool() {
+        agent.consent = Some(Box::new(move |_| yes));
+    }
+    let r = agent.run(&text("request"));
+    let calls = state.lock().unwrap().calls.clone();
+    let prompts = prompts.lock().unwrap().clone();
+    let asked = asked.lock().unwrap().clone();
+    json!({"ok": r.ok, "summary": r.summary, "stopped": r.stopped, "steps": r.steps, "said": r.said,
+           "calls": calls, "prompts": prompts, "asked": asked})
+}
 
 fn action_json(a: &Action) -> Value {
     json!({"verb": a.verb, "x": a.x, "y": a.y, "x2": a.x2, "y2": a.y2, "element": a.element, "text": a.text,
@@ -47,6 +120,40 @@ fn answer(case: &Value) -> Value {
             Ok(None) => json!({"none": true}),
             Err(e) => json!({"error": e.0}),
         },
+        "instant" => {
+            let mut matcher = Matcher::new(case["mac"].as_bool().unwrap_or(true));
+            let lines: Vec<Value> = case["said"]
+                .as_array()
+                .map(|said| said.iter().map(|s| json!(matcher.matches(s[0].as_str().unwrap_or(""), s[1].as_f64().unwrap_or(0.0)))).collect())
+                .unwrap_or_default();
+            json!({"lines": lines})
+        }
+        "resize" => {
+            let (edge, tokens) = tier(text("tier"));
+            let (w, h) = resized_size(case["w"].as_i64().unwrap_or(1), case["h"].as_i64().unwrap_or(1), edge, tokens);
+            json!({"size": [w, h]})
+        }
+        "map" => {
+            let frame = Frame::fake(case["w"].as_i64().unwrap_or(1), case["h"].as_i64().unwrap_or(1), text("tier"));
+            let points: Vec<Value> = case["points"]
+                .as_array()
+                .map(|points| {
+                    points
+                        .iter()
+                        .map(|p| {
+                            let (x, y) = (p[0].as_i64().unwrap_or(0), p[1].as_i64().unwrap_or(0));
+                            let (ix, iy) = frame.to_image(x, y);
+                            let (sx, sy) = frame.to_screen(x as f64, y as f64);
+                            json!([ix, iy, sx, sy, frame.contains_screen(x, y)])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({"size": [frame.image_width, frame.image_height], "points": points})
+        }
+        "describe" => json!({"text": describe(&elements(&case["elements"]), &Frame::fake(1920, 1080, "standard"))}),
+        "system" => json!({"text": system_prompt(true)}),
+        "agent" => agent_run(case),
         "keys" => match parse_keys(text("combo")) {
             Ok(keys) => json!({"keys": keys}),
             Err(e) => json!({"error": e.0}),

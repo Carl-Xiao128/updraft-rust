@@ -3,8 +3,24 @@
 //! Each part is a port of the Python module of the same name and is checked against it case by
 //! case (`rust/parity.py`). Where the two differ on purpose, the function's comment says so.
 
+pub mod agent;
+pub mod config;
+pub mod desktop;
+pub mod frame;
 pub mod grammar;
+pub mod instant;
+pub mod providers;
 pub mod safety;
+
+/// Python's `round`: to the nearest whole number, halves to the even one.
+pub(crate) fn round_half_even(x: f64) -> i64 {
+    let nearest = x.round();
+    if (x - x.trunc()).abs() == 0.5 {
+        (2.0 * (x / 2.0).round()) as i64
+    } else {
+        nearest as i64
+    }
+}
 
 /// Python's idea of white space (`str.strip`, `str.split`, `\s`): Unicode white space plus the four
 /// separator controls 0x1C to 0x1F, which Rust's `char::is_whitespace` leaves out.
@@ -29,7 +45,7 @@ pub(crate) fn first_chars(s: &str, n: usize) -> &str {
 }
 
 /// A string the way Python's `repr` shows it, for messages that must read the same in both versions.
-pub(crate) fn py_repr(s: &str) -> String {
+pub fn py_repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
     let mut out = String::with_capacity(s.len() + 2);
     out.push(quote);

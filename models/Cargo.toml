@@ -1,0 +1,15 @@
+[package]
+name = "updraft-models"
+description = "Updraft's planner models that reach a real service: Claude Code, Anthropic, and anything that speaks OpenAI chat completions."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+updraft-core = { path = "../core" }
+serde_json = "1"
+# native-tls: the system's own certificate store, so a network that inspects TLS with its own root still works
+ureq = { version = "2", default-features = false, features = ["json", "native-tls"] }
+native-tls = "0.2"

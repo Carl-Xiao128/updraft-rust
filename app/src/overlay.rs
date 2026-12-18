@@ -114,6 +114,11 @@ pub fn prepare<T: slint::ComponentHandle + 'static>(component: &T, at: (f32, f32
     if cfg!(target_os = "macos") {
         let _ = window.show();
     }
+    // The toolkit puts every window on screen when the loop starts, before it can be taken off
+    // again: start far outside the screen so that moment is never seen.
+    #[cfg(target_os = "macos")]
+    window.set_position(slint::LogicalPosition::new(at.0, -30000.0));
+    #[cfg(not(target_os = "macos"))]
     window.set_position(slint::LogicalPosition::new(at.0, at.1));
     #[cfg(target_os = "macos")]
     {
@@ -128,7 +133,13 @@ pub fn prepare<T: slint::ComponentHandle + 'static>(component: &T, at: (f32, f32
                 };
                 float(component.window(), click_through);
                 // unless something has asked for it to be shown meanwhile
-                WANTED.lock().unwrap().entry(native as usize).or_insert(false);
+                let wanted = *WANTED.lock().unwrap().entry(native as usize).or_insert(false);
+                if !wanted {
+                    unsafe {
+                        let _: () = objc2::msg_send![native, orderOut: std::ptr::null::<objc2::runtime::AnyObject>()];
+                    }
+                }
+                component.window().set_position(slint::LogicalPosition::new(at.0, at.1));
                 true
             }));
         });

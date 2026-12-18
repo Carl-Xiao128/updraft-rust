@@ -257,10 +257,12 @@ Anthropic key, then a signed-in Claude Code. The Python version does the same.
   `Updraft-Rust-<version>-macos-arm64.dmg` and `Updraft-Rust-<version>-windows-x64.zip` on a tag and
   attaches them to the same release as the Python builds. The tag must match the version in
   `rust/Cargo.toml` as well as the Python one. Neither workflow has been run with these jobs.
-- First start: macOS is asked for Accessibility, Screen Recording and Input Monitoring, System
-  Settings opens on the first missing page, a message at the bottom names what is missing, and the
-  setup window (moved to the left, out of the way) lists them with "Open settings", "Check again" and
-  "Restart Updraft". Tried with the bundle and an empty settings folder: all of that appeared.
-  Granting them and "Restart Updraft" were not tried. The microphone is asked for by macOS the
+- Every start, as in the Python version: one line at the bottom of the screen, either "Updraft is
+  ready (model, mode) · hold the talk key to talk, F9 to type" or the permissions still missing.
+  When some are missing macOS is asked for them and System Settings opens on the first missing page.
+  The setup window comes up by itself only on a first start (no key, setup never finished); it
+  lists the permissions with "Open settings", "Check again" and "Restart Updraft". No other window
+  shows at start. Tried with the bundle, with and without the permissions. Granting them and
+  "Restart Updraft" were not tried. The microphone is asked for by macOS the
   first time Live listens.
 

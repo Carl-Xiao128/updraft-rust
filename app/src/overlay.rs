@@ -47,8 +47,6 @@ pub fn float(window: &slint::Window, click_through: bool) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn float(_window: &slint::Window, _click_through: bool) {}
 
 /// Put a floating window on the screen or take it off, without making this program the active
 /// one: the keyboard stays with whatever the person is working in. (Slint's own `show` would take
@@ -60,6 +58,7 @@ pub fn order(window: &slint::Window, front: bool, key: bool) {
     let Some(native) = native(window) else {
         return;
     };
+    WANTED.lock().unwrap().insert(native as usize, front);
     unsafe {
         if !front {
             let _: () = msg_send![native, orderOut: std::ptr::null::<AnyObject>()];
@@ -72,20 +71,72 @@ pub fn order(window: &slint::Window, front: bool, key: bool) {
     }
 }
 
+/// Which floating windows should be on the screen, by their system window.
+#[cfg(target_os = "macos")]
+static WANTED: std::sync::Mutex<std::collections::BTreeMap<usize, bool>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Take off the screen any floating window that should not be there. The window library puts its
+/// windows up by itself when its loop starts, and macOS can bring them back when the app is opened
+/// a second time; how soon that happens is not known, so this is called again and again.
+#[cfg(target_os = "macos")]
+pub fn enforce() {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    // windows made before the loop ran have no system window until now: settle them first
+    PENDING.with(|pending| pending.borrow_mut().retain(|settle| !settle()));
+    for (&native, &front) in WANTED.lock().unwrap().iter() {
+        let native = native as *mut AnyObject;
+        unsafe {
+            let visible: bool = msg_send![native, isVisible];
+            if visible && !front {
+                let _: () = msg_send![native, orderOut: std::ptr::null::<AnyObject>()];
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn enforce() {}
+
+thread_local! {
+    /// Windows waiting for their system window; each returns true once it has been dealt with.
+    static PENDING: std::cell::RefCell<Vec<Box<dyn Fn() -> bool>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn order(window: &slint::Window, front: bool, _key: bool) {
     let _ = if front { window.show() } else { window.hide() };
 }
 
-/// Make a floating window once, at start, placed and sized, and leave it off the screen.
-pub fn prepare(window: &slint::Window, at: (f32, f32), size: (f32, f32), click_through: bool) {
+/// Make a floating window once, at start, placed and sized, and leave it off the screen. Its
+/// system window may not exist until the loop runs: `enforce` finishes the job then.
+pub fn prepare<T: slint::ComponentHandle + 'static>(component: &T, at: (f32, f32), size: (f32, f32), click_through: bool) {
+    let window = component.window();
     window.set_size(slint::LogicalSize::new(size.0, size.1));
     if cfg!(target_os = "macos") {
         let _ = window.show();
-        float(window, click_through);
-        order(window, false, false);
     }
     window.set_position(slint::LogicalPosition::new(at.0, at.1));
+    #[cfg(target_os = "macos")]
+    {
+        let weak = component.as_weak();
+        PENDING.with(|pending| {
+            pending.borrow_mut().push(Box::new(move || {
+                let Some(component) = weak.upgrade() else {
+                    return true;
+                };
+                let Some(native) = native(component.window()) else {
+                    return false;
+                };
+                float(component.window(), click_through);
+                // unless something has asked for it to be shown meanwhile
+                WANTED.lock().unwrap().entry(native as usize).or_insert(false);
+                true
+            }));
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = click_through;
 }
 
 pub fn screen() -> (f32, f32) {

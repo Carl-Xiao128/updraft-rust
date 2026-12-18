@@ -225,6 +225,7 @@ impl App {
 
     /// Ten times a second: the timer in the panel's corner, and the panel's stay running out.
     fn tick(&self) {
+        overlay::enforce();
         let mut record = self.record.lock().unwrap();
         let changed = record.tick(Instant::now());
         let running = record.shown && !record.ended;
@@ -581,9 +582,7 @@ fn watch_system(app: &Arc<App>) {
             }
         }
     });
-    if !watching {
-        app.push("note", "The talk key and Esc twice cannot be watched: allow this app under Privacy & Security > Input Monitoring.");
-    }
+    let _ = watching; // when macOS does not allow it, the start says which permission is missing
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -825,20 +824,28 @@ fn main() -> Result<(), String> {
         #[cfg(target_os = "macos")]
         {
             let missing = updraft_macos::request_permissions();
-            if !missing.is_empty() {
-                let zh = app.cfg.lock().unwrap().text("language") == "zh";
+            let (zh, mode, talk, ask) = {
+                let cfg = app.cfg.lock().unwrap();
+                (cfg.text("language") == "zh", cfg.text("mode").to_string(), cfg.text("talk_key").to_string(), cfg.text("ask_key").to_uppercase())
+            };
+            let (state, said) = if missing.is_empty() {
+                let said = if zh {
+                    format!("Updraft 已就绪（{planner}，{mode}）· 按住 {talk} 说话，{ask} 输入")
+                } else {
+                    format!("Updraft is ready ({planner}, {mode}) · hold {talk} to talk, {ask} to type")
+                };
+                ("done", said)
+            } else {
                 let names = missing.join(if zh { "、" } else { ", " });
                 let said = if zh {
-                    format!("还差系统权限：{names}。已为你打开“系统设置”，把 Updraft Rust 打开，然后重新启动 Updraft。")
+                    format!("还差系统权限：{names}。已为你打开“系统设置”，把 Updraft Rust 打开，然后退出并重新启动 Updraft。")
                 } else {
-                    format!("Still needs permission: {names}. System Settings is open for you: turn on Updraft Rust there, then start Updraft again.")
+                    format!("Still needs permission: {names}. System Settings is open for you: turn on Updraft Rust there, then quit Updraft and start it again.")
                 };
-                let (overlay, later) = (app.overlay.clone(), app.clone());
-                slint::Timer::single_shot(Duration::from_millis(900), move || {
-                    overlay.capsule("error", &said);
-                    later.show_setup(); // it lists what is missing, with "Check again" and "Restart Updraft"
-                });
-            }
+                ("error", said)
+            };
+            let overlay = app.overlay.clone();
+            slint::Timer::single_shot(Duration::from_millis(900), move || overlay.capsule(state, &said));
         }
     }
     // unasked, only for someone who has not been through setup and has no key for Live
@@ -862,38 +869,23 @@ fn main() -> Result<(), String> {
     // without this program becoming the active one.
     let (wide, high) = overlay::screen();
     window.set_most(high - 300.0);
-    overlay::prepare(window.window(), (wide - 470.0 - 18.0, 96.0), (470.0, 120.0), false);
-    overlay::prepare(bar.window(), ((wide - 520.0) / 2.0, 44.0), (520.0, 46.0), false);
-    overlay::prepare(overlay.window(), (0.0, 0.0), (wide, high - 1.0), true); // one short: not a full-screen app
-    overlay::prepare(ask_window.window(), ((wide - 600.0) / 2.0, high * 0.26), (600.0, 132.0), false);
-    overlay::prepare(confirm.window(), ((wide - 520.0) / 2.0, 110.0), (520.0, 196.0), false);
-    // Slint puts a new window on the screen when its loop starts: take them off again then, and
-    // give the keyboard back to the program that had it.
-    let (w1, w2, w3, w4, w5) = (window.as_weak(), bar.as_weak(), overlay.as_weak(), ask_window.as_weak(), confirm.as_weak());
-    let back_to = *app.last_front.lock().unwrap();
-    slint::Timer::single_shot(Duration::from_millis(60), move || {
-        if let Some(w) = w1.upgrade().filter(|w| !w.get_shown()) {
-            overlay::order(w.window(), false, false);
+    overlay::prepare(&window, (wide - 470.0 - 18.0, 96.0), (470.0, 120.0), false);
+    overlay::prepare(&bar, ((wide - 520.0) / 2.0, 44.0), (520.0, 46.0), false);
+    overlay::prepare(&overlay, (0.0, 0.0), (wide, high - 1.0), true); // one short: not a full-screen app
+    overlay::prepare(&ask_window, ((wide - 600.0) / 2.0, high * 0.26), (600.0, 132.0), false);
+    overlay::prepare(&confirm, ((wide - 520.0) / 2.0, 110.0), (520.0, 196.0), false);
+    // Slint puts a new window on the screen when its loop starts, which also makes this program the
+    // active one: the windows are taken off again by `overlay::enforce` on every tick, and the
+    // keyboard is given back to the program that had it.
+    #[cfg(target_os = "macos")]
+    if let Some(front) = *app.last_front.lock().unwrap() {
+        for wait in [60, 800] {
+            slint::Timer::single_shot(Duration::from_millis(wait), move || {
+                overlay::enforce();
+                updraft_macos::MacDesktop::new().bring_front(front);
+            });
         }
-        if let Some(w) = w2.upgrade().filter(|_| !live) {
-            overlay::order(w.window(), false, false);
-        }
-        if let Some(w) = w3.upgrade().filter(|w| w.get_glow() == "" && w.get_capsule() == "") {
-            overlay::order(w.window(), false, false);
-        }
-        if let Some(w) = w4.upgrade() {
-            overlay::order(w.window(), false, false);
-        }
-        if let Some(w) = w5.upgrade().filter(|w| w.get_question() == "") {
-            overlay::order(w.window(), false, false);
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(front) = back_to {
-            updraft_macos::MacDesktop::new().bring_front(front);
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = back_to;
-    });
+    }
     let ticking = app.clone();
     let ticker = slint::Timer::default();
     ticker.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || ticking.tick());

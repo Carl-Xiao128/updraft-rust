@@ -1,4 +1,4 @@
-![Updraft Rust edition, voice and screen assistance for macOS and Windows](docs/images/social-preview.png)
+![Updraft Rust edition, an AI desktop agent for macOS and Windows that reads your screen and works across apps](docs/images/social-preview.png)
 
 # Updraft Rust
 

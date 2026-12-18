@@ -1,4 +1,4 @@
-![Updraft Rust 版，适用于 macOS 和 Windows 的语音与屏幕助手](docs/images/social-preview.png)
+![Updraft Rust 版，适用于 macOS 和 Windows 的 AI 桌面操作助手，可读取屏幕并跨应用完成任务](docs/images/social-preview.png)
 
 # Updraft Rust
 

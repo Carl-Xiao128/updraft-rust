@@ -29,6 +29,11 @@ use updraft_core::frame::Frame;
 use elements::Facts;
 use ffi::Cf;
 
+/// The main screen, in points.
+pub fn screen_size() -> (i64, i64) {
+    screen::screen_size()
+}
+
 /// May this process send input and read other programs' controls (Accessibility)?
 pub fn trusted() -> bool {
     unsafe { ffi::AXIsProcessTrusted() != 0 }

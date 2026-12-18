@@ -1,7 +1,7 @@
 # Updraft in Rust
 
 The Rust version of Updraft, built one stage at a time next to the Python version (`updraft/`),
-so the two can be compared. Until a stage is listed as done here, the Python version is the product.
+so the two can be compared. It builds with Rust 1.95 or later. Until a stage is listed as done here, the Python version is the product.
 
 | Stage | Part | State |
 |---|---|---|
@@ -9,8 +9,27 @@ so the two can be compared. Until a stage is listed as done here, the Python ver
 | 2 | Settings, instant commands, screen maths, the agent loop, planner models, command line | done on a pretend desktop; agrees with Python on every generated case |
 | 3 | macOS layer: screen, controls, keys and mouse | works on a real Mac from the command line (`look`, `run --real`); see below for what was tried |
 | 4 | Live: OpenAI and Gemini, microphone, decision checks | OpenAI Live works from the command line (`live`); Gemini and spoken answers not built; see below |
-| 5 | Interface: menu bar, side panel, Live bar, setup, history | not started |
+| 5 | Interface: menu bar, side panel, Live bar, setup, history | the side panel runs (`updraft-app`); the rest not built; see below |
 | 6 | Windows layer and packaging | not started |
+
+## Stage 5: the interface (`app/`)
+
+`updraft-app` is the side panel, drawn with Slint: what was asked and each step as it happens, a
+request box, the mode, a Live switch, Stop, and yes/no questions (confirmations, consent to share
+the screen) asked in the panel. It stays on top, is left out of the pictures the model gets, and
+hands the keyboard back to the window that was in front before a typed request runs. Options:
+`--pretend` (pretend desktop), `--mode`, `--provider`, `--say "TEXT"` (a first request at start).
+It needs Rust 1.95 or later (Slint 1.19).
+
+Tried on one Mac: a request on the pretend desktop with the demo model; a request on the real
+screen with `claude-cli:opus` in drive mode, which clicked into a scratch TextEdit file, typed
+and saved it while the panel listed the steps.
+
+Not tried: the Live switch, the question bar, Stop, the mode picker, Esc twice, that the model's
+pictures really leave the panel out.
+
+Not built: the menu bar item, the Live bar, the setup window, history, the on-screen overlay
+(point, box, arrow and the reply bubble), start at login, one instance at a time.
 
 ## Stage 4: Live (`live/`, and `core/src/live.rs`, `core/src/decide.rs`)
 

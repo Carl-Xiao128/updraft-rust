@@ -17,9 +17,11 @@ command -v cargo >/dev/null 2>&1 || { echo "cargo was not found: install Rust (b
 cargo build --release -p updraft-app -p updraft-cli
 APP="dist/Updraft Rust.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/updraft-app "$APP/Contents/MacOS/updraft-app"
 cp target/release/updraft-rs "$APP/Contents/MacOS/updraft-rs"
+cp packaging/icons/updraft.icns "$APP/Contents/Resources/updraft.icns"
+cp LICENSE "$APP/Contents/Resources/LICENSE"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,6 +31,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key><string>Updraft Rust</string>
     <key>CFBundleIdentifier</key><string>app.updraft.UpdraftRust</string>
     <key>CFBundleExecutable</key><string>updraft-app</string>
+    <key>CFBundleIconFile</key><string>updraft.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>$VERSION</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>

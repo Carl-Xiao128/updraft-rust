@@ -63,7 +63,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value
-          Compress-Archive -Path dist/updraft-app.exe, dist/updraft-rs.exe -DestinationPath "Updraft-Rust-$version-${{ matrix.name }}.zip"
+          Compress-Archive -Path dist/updraft-app.exe, dist/updraft-rs.exe, dist/LICENSE -DestinationPath "Updraft-Rust-$version-${{ matrix.name }}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: Updraft-Rust-${{ matrix.name }}

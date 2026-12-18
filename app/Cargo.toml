@@ -26,3 +26,6 @@ raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 updraft-windows = { path = "../windows" }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0"

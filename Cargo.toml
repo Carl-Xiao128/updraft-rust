@@ -1,0 +1,12 @@
+# Updraft in Rust, rebuilt one stage at a time next to the Python version (updraft/).
+# Stage 1: the command grammar and the safety gate, checked case by case against Python (rust/parity.py).
+[workspace]
+resolver = "2"
+members = ["core"]
+
+[workspace.package]
+version = "0.1.8"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+publish = false

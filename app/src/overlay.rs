@@ -11,8 +11,6 @@ use crate::panel::{Ink, Overlay};
 
 /// Make a Slint window float over everything on every desktop, without a shadow; `click_through`
 /// lets the mouse reach whatever is under it.
-#[cfg(not(target_os = "macos"))]
-pub fn bring_forward() {}
 
 /// The system's own window behind a Slint window.
 #[cfg(target_os = "macos")]

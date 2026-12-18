@@ -111,7 +111,7 @@ impl App {
                 // middle of the screen: this window goes to the left, out of their way.
                 let x = if permissions_ok { (wide - size.width) / 2.0 } else { 30.0 };
                 window.window().set_position(slint::LogicalPosition::new(x, ((high - size.height) / 2.0 - 20.0).max(30.0)));
-                overlay::bring_forward();
+                overlay::order(window.window(), true, true);
             }
         });
     }
@@ -169,6 +169,8 @@ impl App {
         let _ = self.history.upgrade_in_event_loop(move |window| {
             window.set_records(ModelRc::new(VecModel::from(records)));
             let _ = window.show();
+            // a window of a menu bar program opens behind whatever is in use: bring it to the front
+            overlay::order(window.window(), true, true);
         });
     }
 

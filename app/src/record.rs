@@ -39,7 +39,7 @@ pub struct Record {
     glow_off_at: Option<Instant>,
 }
 
-fn went_wrong(outcome: &str) -> bool {
+pub fn went_wrong(outcome: &str) -> bool {
     let outcome = outcome.trim_start().to_lowercase();
     ["refused", "error", "failed", "not understood", "you said no", "stopped"].iter().any(|start| outcome.starts_with(start))
 }

@@ -229,48 +229,237 @@ slint::slint! {
         }
     }
 
-    export struct Record { when: string, mode: string, request: string, summary: string, ok: bool, detail: string }
+    export struct Act { cmd: string, out: string, bad: bool, warn: bool }
+    // One request in the history. `head`: it is the first one shown of its session.
+    export struct Record {
+        head: bool, when: string, count: int, request: string, summary: string, ok: bool, mode: string,
+        clock: string, stamp: string, seconds: string, steps: [Act], said: [string],
+    }
+    export struct Totals { sessions: int, requests: int, ok: int, steps: int, time: string, all: int }
 
-    // The history: every request, newest first. Click one to see its steps.
+    component Soft inherits Rectangle {
+        in property <string> label;
+        in property <color> ink: #eef0f5;
+        callback clicked();
+        width: words.preferred-width + 34px; height: 34px; border-radius: 10px;
+        background: area.pressed ? #2b3144 : area.has-hover ? #232838 : #191d2a;
+        border-width: 1px; border-color: area.has-hover ? ink.with-alpha(0.55) : #2c3246;
+        words := Text { text: root.label; color: root.ink; font-size: 14px; }
+        area := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+    component Chip inherits Rectangle {
+        in property <string> label;
+        in property <color> ink: #9aa3b5;
+        width: words.preferred-width + 22px; height: 28px; border-radius: 8px;
+        background: ink.with-alpha(0.10); border-width: 1px; border-color: ink.with-alpha(0.45);
+        words := Text { text: root.label; color: root.ink; font-size: 13px; font-weight: 700; }
+    }
+    component Stat inherits Rectangle {
+        in property <string> label;
+        in property <string> value;
+        in property <color> ink;
+        width: 176px; height: 86px; border-radius: 14px;
+        background: area.has-hover ? #1d2232 : #171b28;
+        border-width: 1px; border-color: area.has-hover ? ink.with-alpha(0.5) : #262c3e;
+        Rectangle { x: 16px; y: 17px; width: 3px; height: 14px; border-radius: 1.5px; background: root.ink; }
+        Text { x: 28px; y: 14px; text: root.label; color: #9aa3b5; font-size: 13px; }
+        Text { x: 16px; y: 40px; text: root.value; color: root.ink; font-size: 26px; font-weight: 700; }
+        area := TouchArea {}
+    }
+
+    // The history: totals on top, every request on the left (newest first, by session), and the
+    // chosen one in full on the right.
     export component History inherits Window {
-        title: "Updraft history";
-        preferred-width: 560px;
-        preferred-height: 620px;
+        title: Lang.zh ? "Updraft 历史记录" : "Updraft history";
+        preferred-width: 1240px;
+        preferred-height: 800px;
+        min-width: 940px;
+        min-height: 600px;
         background: #0e1016;
+        default-font-family: "PingFang SC";
         in property <[Record]> records;
-        property <int> open: -1;
+        in property <Totals> totals;
+        in-out property <int> selected;
+        in-out property <string> query;
+        property <bool> asking;
+        property <Record> sel: root.records[root.selected];
+        property <bool> has-sel: root.selected >= 0 && root.selected < root.records.length;
         callback clear-all();
+        callback search(string);
+        callback refresh();
+        callback closed();
+        pure function tint(mode: string) -> color {
+            return mode == "drive" ? #39d0b8 : mode == "guide" ? #b37feb : #9aa3b5;
+        }
 
         init => { Palette.color-scheme = ColorScheme.dark; }
 
-        VerticalLayout {
-            padding: 12px;
-            spacing: 8px;
-            HorizontalLayout {
-                Text { text: root.records.length == 0 ? (Lang.zh ? "还没有记录" : "Nothing yet") : (Lang.zh ? root.records.length + " 条请求" : root.records.length + " requests"); color: #7d8597; vertical-alignment: center; horizontal-stretch: 1; }
-                Button { text: (Lang.zh ? "清空历史" : "Clear history"); enabled: root.records.length > 0; clicked => { root.clear-all(); } }
+        FocusScope {
+            key-pressed(event) => {
+                if (event.text == Key.Escape) { if (root.asking) { root.asking = false; } else { root.closed(); } return accept; }
+                if (event.text == Key.UpArrow) { root.selected = max(0, root.selected - 1); return accept; }
+                if (event.text == Key.DownArrow) { root.selected = min(root.records.length - 1, root.selected + 1); return accept; }
+                return reject;
             }
-            ListView {
-                for record[index] in root.records: Rectangle {
-                    height: body.preferred-height + 8px;
+        }
+
+        // ---- header
+        head := Rectangle {
+            x: 0; y: 0; width: parent.width; height: 196px; clip: true;
+            background: @linear-gradient(180deg, #161b2b 0%, #0e1016 100%);
+            Rectangle { x: 120px + 400px * abs(sin(360deg * mod(animation-tick(), 18000ms) / 18000ms / 2)); y: -170px; width: 620px; height: 300px; border-radius: 150px; opacity: 0.20; background: #39d0b8; }
+            Rectangle { x: parent.width - 560px; y: -170px; width: 520px; height: 260px; border-radius: 130px; opacity: 0.16; background: #7aa2ff; }
+            Rectangle {
+                x: -parent.width * (1 - mod(animation-tick(), 6000ms) / 6000ms); y: 0; width: parent.width * 2; height: 3px;
+                background: @linear-gradient(90deg, #39d0b8 0%, #7aa2ff 12.5%, #b37feb 25%, #ff7ab6 37.5%, #39d0b8 50%, #7aa2ff 62.5%, #b37feb 75%, #ff7ab6 87.5%, #39d0b8 100%);
+            }
+            Text { x: 28px; y: 22px; text: Lang.zh ? "历史记录" : "History"; color: #eef0f5; font-size: 27px; font-weight: 700; }
+            Text { x: Lang.zh ? 150px : 136px; y: 38px; text: "U P D R A F T"; color: #7d8597; font-size: 12px; font-weight: 700; }
+            HorizontalLayout {
+                x: parent.width - self.preferred-width - 28px; y: 24px; width: self.preferred-width; height: 34px;
+                spacing: 10px;
+                LineEdit {
+                    width: 300px;
+                    placeholder-text: Lang.zh ? "搜索" : "Search";
+                    text <=> root.query;
+                    edited(text) => { root.search(text); }
+                }
+                Soft { label: Lang.zh ? "刷新" : "Refresh"; clicked => { root.refresh(); } }
+                Soft { label: Lang.zh ? "清空历史" : "Clear history"; ink: #ff9c9c; clicked => { root.asking = true; } }
+            }
+            HorizontalLayout {
+                x: 28px; y: 86px; width: self.preferred-width; height: 86px;
+                spacing: 14px;
+                Stat { label: Lang.zh ? "会话" : "Sessions"; value: root.totals.sessions; ink: #7aa2ff; }
+                Stat { label: Lang.zh ? "请求" : "Requests"; value: root.totals.requests; ink: #eef0f5; }
+                Stat { label: Lang.zh ? "成功率" : "Success";
+                       value: root.totals.requests == 0 ? "–" : round(100 * root.totals.ok / root.totals.requests) + "%";
+                       ink: root.totals.requests > 0 && root.totals.ok == root.totals.requests ? #52c41a : #ffd666; }
+                Stat { label: Lang.zh ? "操作步数" : "Actions"; value: root.totals.steps; ink: #39d0b8; }
+                Stat { label: Lang.zh ? "总用时" : "Total time"; value: root.totals.time; ink: #b37feb; }
+            }
+            if root.query != "": Text {
+                x: parent.width - self.preferred-width - 28px; y: 150px; color: #ffd666; font-size: 13px;
+                text: Lang.zh ? "已筛选：" + root.records.length + " / " + root.totals.all + " 条" : "Filtered: " + root.records.length + " of " + root.totals.all;
+            }
+            Rectangle { x: 0; y: parent.height - 1px; width: parent.width; height: 1px; background: #222737; }
+        }
+
+        // ---- list of requests
+        Rectangle { x: 0; y: 196px; width: 470px; height: parent.height - 196px; background: #11141d; }
+        Rectangle { x: 470px; y: 196px; width: 1px; height: parent.height - 196px; background: #222737; }
+        if root.records.length == 0: Text {
+            x: 0; y: 286px; width: 470px; horizontal-alignment: center; color: #7d8597; font-size: 15px;
+            text: root.query == "" ? (Lang.zh ? "没有记录" : "No history yet") : (Lang.zh ? "没有匹配的记录" : "Nothing matches");
+        }
+        ListView {
+            x: 0; y: 202px; width: 470px; height: parent.height - 208px;
+            for record[index] in root.records: Rectangle {
+                property <bool> chosen: index == root.selected;
+                height: (record.head ? 40px : 0px) + 76px;
+                if record.head: Text { x: 24px; y: 16px; text: (Lang.zh ? "会话  " : "Session  ") + record.when; color: #9aa3b5; font-size: 12px; font-weight: 700; }
+                if record.head: Text { x: parent.width - self.preferred-width - 24px; y: 16px; color: #7d8597; font-size: 12px;
+                                       text: Lang.zh ? record.count + " 条" : record.count + " requests"; }
+                Rectangle {
+                    x: 14px; y: (record.head ? 40px : 0px) + 4px; width: parent.width - 28px; height: 68px; border-radius: 12px;
+                    background: chosen ? #232a40 : pick.has-hover ? #1b2030 : #161a26;
+                    border-width: 1px; border-color: chosen ? #5570c8 : pick.has-hover ? #333b55 : #202536;
+                    Rectangle { x: 0; y: (parent.height - self.height) / 2; width: 3px; height: chosen ? 36px : 0px; border-radius: 1.5px; background: #7aa2ff;
+                                animate height { duration: 180ms; easing: ease-out; } }
+                    Rectangle { x: 16px; y: 16px; width: 10px; height: 10px; border-radius: 5px; background: record.ok ? #52c41a : #ff5c5c; }
+                    Text { x: 36px; y: 10px; width: parent.width - 52px; text: record.request; overflow: elide; color: #eef0f5; font-size: 15px; font-weight: 700; }
+                    Text { x: 36px; y: 40px; text: record.clock; color: #7d8597; font-family: "Menlo"; font-size: 12px; }
+                    Text { x: 104px; y: 41px; text: record.mode; color: root.tint(record.mode); font-size: 11px; font-weight: 700; }
+                    Text { x: parent.width - self.preferred-width - 16px; y: 40px; color: #7d8597; font-size: 12px;
+                           text: Lang.zh ? record.steps.length + " 步  ·  " + record.seconds + " 秒" : record.steps.length + " steps  ·  " + record.seconds + " s"; }
+                    pick := TouchArea { clicked => { root.selected = index; } }
+                }
+            }
+        }
+
+        // ---- one request in full
+        if !root.has-sel: Text {
+            x: 511px; y: 256px; width: parent.width - 551px; wrap: word-wrap; color: #7d8597; font-size: 15px;
+            text: Lang.zh ? "直接说话（Live），或按住说话键、按 F9 输入，记录会出现在这里。" : "Just talk (Live), hold the talk key, or press F9 to type. Your requests will show up here.";
+        }
+        if root.has-sel: Flickable {
+            x: 471px; y: 196px; width: parent.width - 471px; height: parent.height - 196px;
+            content-height: body.preferred-height + 60px;
+            body := VerticalLayout {
+                x: 40px; y: 30px; width: parent.width - 80px; height: self.preferred-height;
+                spacing: 0;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Chip { label: root.sel.ok ? (Lang.zh ? "✓ 完成" : "✓ Done") : (Lang.zh ? "× 未完成" : "× Not finished"); ink: root.sel.ok ? #52c41a : #ff5c5c; }
+                    if root.sel.mode != "": Chip { label: root.sel.mode; ink: root.tint(root.sel.mode); }
+                    Chip { label: root.sel.stamp; }
+                    Chip { label: root.sel.seconds + (Lang.zh ? " 秒" : " s"); }
+                }
+                Rectangle { height: 18px; }
+                Text { text: root.sel.request; wrap: word-wrap; color: #eef0f5; font-size: 22px; font-weight: 700; }
+                Rectangle { height: 22px; }
+                if root.sel.steps.length > 0: Text {
+                    height: self.preferred-height + 12px; vertical-alignment: top;
+                    text: Lang.zh ? "操作  ·  " + root.sel.steps.length + " 步" : "Actions  ·  " + root.sel.steps.length;
+                    color: #9aa3b5; font-size: 12px; font-weight: 700;
+                }
+                for act in root.sel.steps: Rectangle {
+                    property <color> ink: act.bad ? #ff5c5c : act.warn ? #ffb000 : #39d0b8;
+                    height: lines.preferred-height + 28px;
+                    Rectangle { x: 6.5px; y: 0; width: 1px; height: parent.height; background: #2a2e3a; }
+                    Rectangle { x: 3px; y: 16px; width: 8px; height: 8px; border-radius: 4px; background: parent.ink; }
                     Rectangle {
-                        y: 4px; height: parent.height - 8px;
-                        border-radius: 8px;
-                        background: area.has-hover ? #222738 : #1b1f2b;
+                        x: 30px; y: 0; width: parent.width - 30px; height: parent.height - 8px; border-radius: 10px;
+                        background: #151925; border-width: 1px; border-color: #212638;
                     }
-                    area := TouchArea { clicked => { root.open = root.open == index ? -1 : index; } }
-                    body := VerticalLayout {
-                        padding: 12px;
+                    lines := VerticalLayout {
+                        x: 44px; y: 10px; width: parent.width - 58px; height: self.preferred-height;
                         spacing: 4px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: record.when; color: #7d8597; font-size: 11px; }
-                            Text { text: record.mode; color: #7aa2ff; font-size: 11px; horizontal-stretch: 1; }
+                        Text { text: act.cmd; wrap: char-wrap; color: #dbe1ee; font-family: "Menlo"; font-size: 14px; }
+                        if act.out != "": Text {
+                            wrap: word-wrap; font-size: 13px;
+                            text: (act.bad ? "× " : act.warn ? "○ " : "✓ ") + act.out;
+                            color: act.bad ? #ff8a8a : act.warn ? #ffc552 : #7d8597;
                         }
-                        Text { text: record.request; color: #eef0f5; font-size: 14px; wrap: word-wrap; }
-                        Text { text: record.summary; color: record.ok ? #52c41a : #ff5c5c; font-size: 12px; wrap: word-wrap; }
-                        if root.open == index && record.detail != "": Text { text: record.detail; color: #9aa4b2; font-size: 12px; wrap: word-wrap; }
                     }
+                }
+                for line in root.sel.said: Rectangle {
+                    height: words.preferred-height + 26px;
+                    Rectangle { x: 6.5px; y: 0; width: 1px; height: parent.height; background: #2a2e3a; }
+                    Rectangle { x: 1.5px; y: 13px; width: 11px; height: 11px; border-radius: 5.5px; background: #ffd666; }
+                    words := Text { x: 30px; y: 8px; width: parent.width - 30px; text: line; wrap: word-wrap; color: #ffe9a8; font-size: 16px; }
+                }
+                Rectangle {
+                    property <color> ink: root.sel.ok ? #52c41a : #ff5c5c;
+                    height: end.preferred-height + 20px;
+                    Rectangle { x: 6.5px; y: 0; width: 1px; height: 18px; background: #2a2e3a; }
+                    Rectangle { x: 1px; y: 12px; width: 12px; height: 12px; border-radius: 6px; background: parent.ink; }
+                    end := VerticalLayout {
+                        x: 30px; y: 6px; width: parent.width - 30px; height: self.preferred-height;
+                        spacing: 4px;
+                        Text { text: root.sel.ok ? (Lang.zh ? "完成" : "Done") : (Lang.zh ? "未完成" : "Not finished"); color: root.sel.ok ? #52c41a : #ff5c5c; font-size: 16px; font-weight: 700; }
+                        Text { text: root.sel.summary; wrap: word-wrap; color: #b9c1d2; font-size: 14px; }
+                    }
+                }
+            }
+        }
+
+        // ---- clear everything?
+        if root.asking: Rectangle {
+            background: #080a10b0;
+            TouchArea { clicked => { root.asking = false; } }
+            Rectangle {
+                width: 460px; height: 190px; border-radius: 18px; background: #181c29; border-width: 1px; border-color: #5a3340;
+                TouchArea {}
+                Text { x: 28px; y: 26px; text: Lang.zh ? "清空历史" : "Clear history"; color: #ff9c9c; font-size: 18px; font-weight: 700; }
+                Text { x: 28px; y: 64px; width: parent.width - 56px; wrap: word-wrap; color: #dfe4ee; font-size: 15px;
+                       text: Lang.zh ? "删除本机保存的全部历史记录？此操作无法撤销。" : "Delete all history saved on this computer? This cannot be undone."; }
+                HorizontalLayout {
+                    x: parent.width - self.preferred-width - 28px; y: parent.height - 58px; width: self.preferred-width; height: 34px;
+                    spacing: 10px;
+                    Soft { label: Lang.zh ? "取消" : "Cancel"; clicked => { root.asking = false; } }
+                    Soft { label: Lang.zh ? "全部删除" : "Delete all"; ink: #ff9c9c; clicked => { root.asking = false; root.clear-all(); } }
                 }
             }
         }
@@ -520,39 +709,39 @@ slint::slint! {
             MenuItem { title: (Lang.zh ? "输入请求…" : "Ask…") + "  (" + root.ask-key + ")"; activated => { root.ask(); } }
             MenuItem { title: (Lang.zh ? "显示上一次的记录" : "Show the last request"); activated => { root.show-panel(); } }
             MenuItem { title: (Lang.zh ? "模型：" : "Model: ") + root.planner-name; enabled: false; }
-            MenuItem { title: "Live"; checked: root.live-on; activated => { root.toggle-live(); } }
+            MenuItem { title: ((root.live-on) ? "✓  " : "     ") + ("Live"); activated => { root.toggle-live(); } }
             Menu {
                 title: (Lang.zh ? "Live 服务" : "Live service");
-                MenuItem { title: "OpenAI"; checked: root.service != "gemini"; activated => { root.pick-service("openai"); } }
-                MenuItem { title: "Google Gemini"; checked: root.service == "gemini"; activated => { root.pick-service("gemini"); } }
+                MenuItem { title: ((root.service != "gemini") ? "✓  " : "     ") + ("OpenAI"); activated => { root.pick-service("openai"); } }
+                MenuItem { title: ((root.service == "gemini") ? "✓  " : "     ") + ("Google Gemini"); activated => { root.pick-service("gemini"); } }
             }
-            MenuItem { title: (Lang.zh ? "朗读回复" : "Speak replies"); checked: root.speak; activated => { root.toggle-speak(); } }
+            MenuItem { title: ((root.speak) ? "✓  " : "     ") + ((Lang.zh ? "朗读回复" : "Speak replies")); activated => { root.toggle-speak(); } }
             Menu {
                 title: (Lang.zh ? "Live 聆听方式" : "Live listens");
-                MenuItem { title: (Lang.zh ? "一直聆听" : "All the time"); checked: root.listen == "always"; activated => { root.pick-listen("always"); } }
-                MenuItem { title: Lang.zh ? "按住 " + root.talk-key + " 时" : "While " + root.talk-key + " is held"; checked: root.listen == "hold"; activated => { root.pick-listen("hold"); } }
+                MenuItem { title: ((root.listen == "always") ? "✓  " : "     ") + ((Lang.zh ? "一直聆听" : "All the time")); activated => { root.pick-listen("always"); } }
+                MenuItem { title: ((root.listen == "hold") ? "✓  " : "     ") + (Lang.zh ? "按住 " + root.talk-key + " 时" : "While " + root.talk-key + " is held"); activated => { root.pick-listen("hold"); } }
             }
             Menu {
                 title: (Lang.zh ? "较长任务交给" : "Longer jobs go to");
-                MenuItem { title: (Lang.zh ? "自动" : "Automatic"); checked: root.planner == "auto" || root.planner == ""; activated => { root.pick-planner("auto"); } }
-                MenuItem { title: "Claude Opus (Claude Code)"; checked: root.planner == "claude-cli:opus"; activated => { root.pick-planner("claude-cli:opus"); } }
-                MenuItem { title: "OpenAI gpt-6.3-astra"; checked: root.planner == "openai:gpt-6.3-astra"; activated => { root.pick-planner("openai:gpt-6.3-astra"); } }
+                MenuItem { title: ((root.planner == "auto" || root.planner == "") ? "✓  " : "     ") + ((Lang.zh ? "自动" : "Automatic")); activated => { root.pick-planner("auto"); } }
+                MenuItem { title: ((root.planner == "claude-cli:opus") ? "✓  " : "     ") + ("Claude Opus (Claude Code)"); activated => { root.pick-planner("claude-cli:opus"); } }
+                MenuItem { title: ((root.planner == "openai:gpt-6.3-astra") ? "✓  " : "     ") + ("OpenAI gpt-6.3-astra"); activated => { root.pick-planner("openai:gpt-6.3-astra"); } }
             }
             Menu {
                 title: (Lang.zh ? "模式" : "Mode");
-                MenuItem { title: (Lang.zh ? "代操作：直接做" : "Drive: do it"); checked: root.mode == "drive"; activated => { root.pick-mode("drive"); } }
-                MenuItem { title: (Lang.zh ? "引导：指给我看" : "Guide: show me"); checked: root.mode == "guide"; activated => { root.pick-mode("guide"); } }
-                MenuItem { title: (Lang.zh ? "演练：什么都不按" : "Dry run: press nothing"); checked: root.mode == "dry-run"; activated => { root.pick-mode("dry-run"); } }
+                MenuItem { title: ((root.mode == "drive") ? "✓  " : "     ") + ((Lang.zh ? "代操作：直接做" : "Drive: do it")); activated => { root.pick-mode("drive"); } }
+                MenuItem { title: ((root.mode == "guide") ? "✓  " : "     ") + ((Lang.zh ? "引导：指给我看" : "Guide: show me")); activated => { root.pick-mode("guide"); } }
+                MenuItem { title: ((root.mode == "dry-run") ? "✓  " : "     ") + ((Lang.zh ? "演练：什么都不按" : "Dry run: press nothing")); activated => { root.pick-mode("dry-run"); } }
             }
             MenuItem { title: (Lang.zh ? "历史…" : "History…"); activated => { root.show-history(); } }
             MenuItem { title: (Lang.zh ? "设置（密钥与权限）…" : "Setup (key and permissions)…"); activated => { root.show-setup(); } }
             MenuItem { title: (Lang.zh ? "新会话（忘掉之前的请求）" : "New session (forget earlier requests)"); activated => { root.new-session(); } }
             Menu {
                 title: "Language / 语言";
-                MenuItem { title: "English"; checked: !Lang.zh; activated => { root.pick-language("en"); } }
-                MenuItem { title: "中文"; checked: Lang.zh; activated => { root.pick-language("zh"); } }
+                MenuItem { title: ((!Lang.zh) ? "✓  " : "     ") + ("English"); activated => { root.pick-language("en"); } }
+                MenuItem { title: ((Lang.zh) ? "✓  " : "     ") + ("中文"); activated => { root.pick-language("zh"); } }
             }
-            MenuItem { title: (Lang.zh ? "登录时启动" : "Start at login"); checked: root.at-login; activated => { root.toggle-at-login(); } }
+            MenuItem { title: ((root.at-login) ? "✓  " : "     ") + ((Lang.zh ? "登录时启动" : "Start at login")); activated => { root.toggle-at-login(); } }
             MenuSeparator {}
             MenuItem { title: (Lang.zh ? "停止（按两次 Esc）" : "Stop  (Esc twice)"); activated => { root.stop(); } }
             MenuSeparator {}

@@ -266,3 +266,8 @@ Anthropic key, then a signed-in Claude Code. The Python version does the same.
   "Restart Updraft" were not tried. The microphone is asked for by macOS the
   first time Live listens.
 
+
+The history window follows the Python one: totals on top (sessions, requests, success, actions,
+total time), search, the requests on the left grouped by session, the chosen one in full on the
+right, and a question before clearing. Seen with three made-up requests; search, the arrow keys
+and clearing were not tried by hand.

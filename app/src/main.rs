@@ -22,7 +22,7 @@ use updraft_core::safety::MODES;
 use updraft_live::{Decider, Live, Options, Wire};
 
 use overlay::OverlayUi;
-use panel::{Ask, Confirm, History, Lang, LiveBar, Overlay, Panel, Permission, Planner, Record, Row, Setup, Tray};
+use panel::{Act, Ask, Confirm, History, Totals, Lang, LiveBar, Overlay, Panel, Permission, Planner, Record, Row, Setup, Tray};
 use updraft_core::history::{self, Recorder};
 
 struct App {
@@ -143,34 +143,116 @@ impl App {
         });
     }
 
-    /// Fill the history window from the file, newest first, and show it.
+    /// Fill the history window from the file, newest first, and show it in front.
     fn show_history(&self) {
-        let records: Vec<Record> = history::load(&history::path())
+        self.fill_history(String::new(), true);
+    }
+
+    /// Fill the history window with the requests that contain `query` (all of them when it is empty).
+    fn fill_history(&self, query: String, show: bool) {
+        use chrono::{Local, TimeZone};
+        let all = history::load(&history::path());
+        let at = |r: &serde_json::Value| Local.timestamp_opt(r["t"].as_f64().unwrap_or(0.0) as i64, 0).single();
+        let strings = |r: &serde_json::Value, name: &str| -> Vec<String> {
+            r[name].as_array().map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
+        };
+        // totals are over everything, whatever is being searched for
+        let mut sessions: Vec<i64> = all.iter().map(|r| r["session"].as_i64().unwrap_or(0)).collect();
+        let count_in = |session: i64| sessions.iter().filter(|s| **s == session).count() as i32;
+        let per_session: std::collections::BTreeMap<i64, i32> = sessions.iter().map(|s| (*s, count_in(*s))).collect();
+        let first_in: std::collections::BTreeMap<i64, String> = all.iter().rev().fold(Default::default(), |mut first, r| {
+            first.insert(r["session"].as_i64().unwrap_or(0), at(r).map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default());
+            first
+        });
+        sessions.sort_unstable();
+        sessions.dedup();
+        let seconds: f64 = all.iter().map(|r| r["seconds"].as_f64().unwrap_or(0.0)).sum();
+        let totals = Totals {
+            sessions: sessions.len() as i32,
+            requests: all.len() as i32,
+            ok: all.iter().filter(|r| r["ok"].as_bool().unwrap_or(false)).count() as i32,
+            steps: all.iter().map(|r| r["steps"].as_array().map_or(0, Vec::len)).sum::<usize>() as i32,
+            time: if seconds < 120.0 { format!("{} s", seconds.round()) } else { format!("{:.1} min", seconds / 60.0) }.into(),
+            all: all.len() as i32,
+        };
+        let needle = query.trim().to_lowercase();
+        let mut last_session = None;
+        // the lists inside a record can only be made on the window's thread: carry them as plain lists
+        struct Row {
+            head: bool,
+            when: String,
+            count: i32,
+            request: String,
+            summary: String,
+            ok: bool,
+            mode: String,
+            clock: String,
+            stamp: String,
+            seconds: String,
+            steps: Vec<Act>,
+            said: Vec<SharedString>,
+        }
+        let rows: Vec<Row> = all
             .iter()
             .rev()
-            .take(300)
+            .filter(|r| needle.is_empty() || r.to_string().to_lowercase().contains(&needle))
+            .take(500)
             .map(|r| {
-                let text = |name: &str| r[name].as_str().unwrap_or_default().to_string();
-                let lines = |name: &str| r[name].as_array().map(|items| items.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>()).unwrap_or_default();
-                let mut detail = lines("steps").join("\n");
-                for said in lines("said") {
-                    detail.push_str(&format!("\n“{said}”"));
-                }
-                Record {
-                    when: format!("{} · {} s", history::ago(r["t"].as_f64().unwrap_or(0.0)), r["seconds"].as_f64().unwrap_or(0.0)).into(),
-                    mode: text("mode").into(),
-                    request: text("request").into(),
-                    summary: text("summary").into(),
+                let session = r["session"].as_i64().unwrap_or(0);
+                let head = last_session != Some(session);
+                last_session = Some(session);
+                let steps: Vec<Act> = strings(r, "steps")
+                    .iter()
+                    .map(|step| {
+                        let (cmd, out) = step.split_once(" -> ").unwrap_or((step, ""));
+                        Act { cmd: cmd.into(), out: out.into(), bad: record::went_wrong(out), warn: out.contains("dry run") }
+                    })
+                    .collect();
+                let said: Vec<SharedString> = strings(r, "said").iter().map(SharedString::from).collect();
+                let seconds = r["seconds"].as_f64().unwrap_or(0.0);
+                Row {
+                    head,
+                    when: first_in.get(&session).cloned().unwrap_or_default(),
+                    count: per_session.get(&session).copied().unwrap_or(0),
+                    request: r["request"].as_str().unwrap_or_default().to_string(),
+                    summary: r["summary"].as_str().unwrap_or_default().to_string(),
                     ok: r["ok"].as_bool().unwrap_or(false),
-                    detail: detail.trim().into(),
+                    mode: r["mode"].as_str().unwrap_or_default().to_uppercase(),
+                    clock: at(r).map(|t| t.format("%H:%M").to_string()).unwrap_or_default(),
+                    stamp: at(r).map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default(),
+                    seconds: if seconds.fract() == 0.0 { format!("{seconds:.0}") } else { format!("{seconds:.1}") },
+                    steps,
+                    said,
                 }
             })
             .collect();
         let _ = self.history.upgrade_in_event_loop(move |window| {
+            let records: Vec<Record> = rows
+                .into_iter()
+                .map(|row| Record {
+                    head: row.head,
+                    when: row.when.into(),
+                    count: row.count,
+                    request: row.request.into(),
+                    summary: row.summary.into(),
+                    ok: row.ok,
+                    mode: row.mode.into(),
+                    clock: row.clock.into(),
+                    stamp: row.stamp.into(),
+                    seconds: row.seconds.into(),
+                    steps: ModelRc::new(VecModel::from(row.steps)),
+                    said: ModelRc::new(VecModel::from(row.said)),
+                })
+                .collect();
             window.set_records(ModelRc::new(VecModel::from(records)));
-            let _ = window.show();
-            // a window of a menu bar program opens behind whatever is in use: bring it to the front
-            overlay::order(window.window(), true, true);
+            window.set_totals(totals);
+            window.set_selected(0);
+            if show {
+                window.set_query("".into());
+                let _ = window.show();
+                // a window of a menu bar program opens behind whatever is in use: bring it to the front
+                overlay::order(window.window(), true, true);
+            }
         });
     }
 
@@ -593,6 +675,7 @@ fn watch_system(_app: &Arc<App>) {}
 fn main() -> Result<(), String> {
     let mut cfg = config::load();
     let (mut pretend, mut say, mut live, mut show_history, mut show_setup) = (false, None, false, false, false);
+    let mut menu_test: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -600,6 +683,8 @@ fn main() -> Result<(), String> {
             "--live" => live = true,
             "--history" => show_history = true,
             "--setup" => show_setup = true,
+            // for testing: choose menu entries one after another, as if clicked ("live,mode:guide,history")
+            "--menu" => menu_test = Some(args.next().ok_or("--menu needs a list of entries")?),
             "--say" => say = Some(args.next().ok_or("--say needs the request in quotes")?),
             "--mode" => {
                 let mode = args.next().filter(|m| MODES.contains(&m.as_str())).ok_or(format!("--mode is one of: {}", MODES.join(", ")))?;
@@ -764,6 +849,14 @@ fn main() -> Result<(), String> {
         }
     });
     let handler = app.clone();
+    history_window.on_search(move |query| handler.fill_history(query.to_string(), false));
+    let handler = app.clone();
+    history_window.on_refresh(move || handler.show_history());
+    let handler = app.clone();
+    history_window.on_closed(move || {
+        let _ = handler.history.upgrade_in_event_loop(|window| drop(window.hide()));
+    });
+    let handler = app.clone();
     history_window.on_clear_all(move || {
         let _ = std::fs::remove_file(history::path());
         handler.show_history();
@@ -771,6 +864,29 @@ fn main() -> Result<(), String> {
     let handler = app.clone();
     tray.on_show_panel(move || {
         let stay = handler.cfg.lock().unwrap().number("panel_seconds").max(1) as f64;
+        let empty = handler.record.lock().unwrap().lines.is_empty();
+        if empty {
+            // nothing asked since the start: bring back the last request the history holds
+            match history::load(&history::path()).last() {
+                Some(last) => {
+                    let list = |name: &str| last[name].as_array().map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
+                    handler.feed("you", &format!("[{}] {}", last["mode"].as_str().unwrap_or_default(), last["request"].as_str().unwrap_or_default()));
+                    for step in list("steps") {
+                        handler.feed("step", &step);
+                    }
+                    for said in list("said") {
+                        handler.feed("say", &said);
+                    }
+                    let state = if last["ok"].as_bool().unwrap_or(false) { "ok" } else { "stopped" };
+                    handler.feed("result", &format!("{state}: {}", last["summary"].as_str().unwrap_or_default()));
+                }
+                None => {
+                    let zh = handler.cfg.lock().unwrap().text("language") == "zh";
+                    handler.overlay.capsule("paused", if zh { "还没有请求：按住说话键，或按 F9 输入" } else { "No request yet: hold the talk key, or press F9 to type" });
+                }
+            }
+            return;
+        }
         handler.record.lock().unwrap().recall(Instant::now(), stay);
         handler.show_record();
     });
@@ -887,6 +1003,39 @@ fn main() -> Result<(), String> {
                 updraft_macos::MacDesktop::new().bring_front(front);
             });
         }
+    }
+    if let Some(list) = menu_test {
+        let tray = app.tray.clone();
+        std::thread::spawn(move || {
+            for entry in list.split(',').map(str::to_string) {
+                std::thread::sleep(Duration::from_millis(2500));
+                let _ = tray.upgrade_in_event_loop(move |tray| {
+                    let (name, value) = entry.split_once(':').unwrap_or((&entry, ""));
+                    let value = SharedString::from(value);
+                    match name {
+                        "ask" => tray.invoke_ask(),
+                        "panel" => tray.invoke_show_panel(),
+                        "live" => tray.invoke_toggle_live(),
+                        "service" => tray.invoke_pick_service(value),
+                        "speak" => tray.invoke_toggle_speak(),
+                        "listen" => tray.invoke_pick_listen(value),
+                        "planner" => tray.invoke_pick_planner(value),
+                        "mode" => tray.invoke_pick_mode(value),
+                        "history" => tray.invoke_show_history(),
+                        "setup" => tray.invoke_show_setup(),
+                        "new" => tray.invoke_new_session(),
+                        "language" => tray.invoke_pick_language(value),
+                        "stop" => tray.invoke_stop(),
+                        "quit" => tray.invoke_quit(),
+                        _ => eprintln!("menu: no entry called {name}"),
+                    }
+                    eprintln!(
+                        "menu: {entry} -> live={} service={} speak={} listen={} planner={} model={} mode={}",
+                        tray.get_live_on(), tray.get_service(), tray.get_speak(), tray.get_listen(), tray.get_planner(), tray.get_planner_name(), tray.get_mode()
+                    );
+                });
+            }
+        });
     }
     let ticking = app.clone();
     let ticker = slint::Timer::default();

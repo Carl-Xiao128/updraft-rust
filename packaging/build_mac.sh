@@ -7,6 +7,13 @@ set -eu
 cd "$(dirname "$0")/.."
 NAME="${UPDRAFT_SIGN_IDENTITY:-Updraft Local Signing}"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# Rust is often installed where a plain terminal does not look: Homebrew's rustup, or ~/.cargo.
+if ! command -v cargo >/dev/null 2>&1; then
+    for dir in /opt/homebrew/opt/rustup/bin /usr/local/opt/rustup/bin "$HOME/.cargo/bin"; do
+        if [ -x "$dir/cargo" ]; then PATH="$dir:$PATH"; export PATH; break; fi
+    done
+fi
+command -v cargo >/dev/null 2>&1 || { echo "cargo was not found: install Rust (brew install rustup, then rustup default stable)" >&2; exit 1; }
 cargo build --release -p updraft-app -p updraft-cli
 APP="dist/Updraft Rust.app"
 rm -rf "$APP"

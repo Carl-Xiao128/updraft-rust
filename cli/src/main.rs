@@ -9,13 +9,17 @@ use std::time::Instant;
 
 use updraft_core::agent::Agent;
 use updraft_core::config::{self, Settings};
-use updraft_core::desktop::{el, Element, FakeDesktop};
+use updraft_core::desktop::{describe, el, Desktop, Element, FakeDesktop};
 use updraft_core::safety::MODES;
 
 const HELP: &str = "updraft-rs: Updraft's Rust version (in progress)
 
-  updraft-rs run \"TEXT\" [--mode dry-run|drive|guide] [--provider SPEC] [--yes]
-                           run one request and exit; --yes agrees to share the screen with the model
+  updraft-rs run \"TEXT\" [--real] [--mode dry-run|drive|guide] [--provider SPEC] [--yes]
+                           run one request and exit. Without --real it acts on a pretend desktop;
+                           with --real (macOS) it sees this screen and moves the real mouse and keys.
+                           --yes agrees to share the screen with the model
+  updraft-rs look [FILE.jpg]  what the model would be shown: the window in front and its controls;
+                           with a file name, also saves the picture. Changes nothing.
   updraft-rs config        show the settings
   updraft-rs set NAME VALUE  change a setting
   updraft-rs doctor        check the setup
@@ -31,6 +35,7 @@ fn main() -> ExitCode {
         Some("config") => show_config(),
         Some("set") => set(&args[1..]),
         Some("doctor") => doctor(),
+        Some("look") => look(&args[1..]),
         Some("--version" | "-V") => {
             println!("updraft-rs {}", env!("CARGO_PKG_VERSION"));
             Ok(true)
@@ -79,7 +84,7 @@ fn pretend_controls() -> Vec<Element> {
 
 fn run(args: &[String]) -> Result<bool, String> {
     let mut cfg = config::load();
-    let (mut text, mut provider, mut agree) = (None, None, false);
+    let (mut text, mut provider, mut agree, mut real) = (None, None, false, false);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -92,6 +97,7 @@ fn run(args: &[String]) -> Result<bool, String> {
             }
             "--provider" => provider = Some(rest.next().ok_or("--provider needs a value")?.clone()),
             "--yes" => agree = true,
+            "--real" => real = true,
             flag if flag.starts_with("--") => return Err(format!("run has no option {flag}")),
             words if text.is_none() => text = Some(words.to_string()),
             _ => return Err("put the request in quotes: updraft-rs run \"open notepad\"".into()),
@@ -101,11 +107,17 @@ fn run(args: &[String]) -> Result<bool, String> {
     let spec = provider.unwrap_or_else(|| cfg.text("provider").to_string());
     let model = updraft_models::make(&spec, &cfg).map_err(|e| e.0)?;
 
-    println!("(pretend desktop: nothing is captured or pressed; the model gets a list of controls and no picture)");
+    let (desk, pretend): (Box<dyn Desktop>, _) = if real {
+        println!("(this Mac's real screen: the mouse and keyboard move unless the mode is dry-run)");
+        (real_desktop()?, None)
+    } else {
+        println!("(pretend desktop: nothing is captured or pressed; the model gets a list of controls and no picture)");
+        let desk = FakeDesktop::new(pretend_controls());
+        let state = desk.state.clone();
+        (Box::new(desk), Some(state))
+    };
     println!("model: {}   mode: {}", model.name(), cfg.text("mode"));
-    let desk = FakeDesktop::new(pretend_controls());
-    let state = desk.state.clone();
-    let mut agent = Agent::new(cfg, Box::new(desk), Some(model));
+    let mut agent = Agent::new(cfg, desk, Some(model));
     agent.log_dir = Some(config::home().join("logs-rs"));
     agent.confirm = Some(Box::new(yes_or_no));
     agent.consent = Some(Box::new(move |who| agree || yes_or_no(&format!("Share the screen with {who}?"))));
@@ -117,8 +129,10 @@ fn run(args: &[String]) -> Result<bool, String> {
     let started = Instant::now();
     agent.on_event = Some(Box::new(move |kind, text| println!("{:6.2}s  {kind:6} {text}", started.elapsed().as_secs_f64())));
     let result = agent.run(&text);
-    let calls = state.lock().unwrap().calls.len();
-    println!("{} step(s), {} action(s) reached the pretend desktop, {:.2} s", result.steps.len(), calls, started.elapsed().as_secs_f64());
+    match pretend {
+        Some(state) => println!("{} step(s), {} action(s) reached the pretend desktop, {:.2} s", result.steps.len(), state.lock().unwrap().calls.len(), started.elapsed().as_secs_f64()),
+        None => println!("{} step(s), {:.2} s", result.steps.len(), started.elapsed().as_secs_f64()),
+    }
     Ok(result.ok)
 }
 
@@ -161,6 +175,45 @@ fn doctor() -> Result<bool, String> {
     let spec = cfg.text("provider");
     let resolved = if matches!(spec, "" | "auto") { updraft_models::resolve_auto() } else { spec.to_string() };
     println!("planner       {spec} -> {resolved}");
-    println!("desktop       none yet: this stage of the Rust version acts on a pretend desktop only");
+    #[cfg(target_os = "macos")]
+    for (ok, what, fix) in updraft_macos::checks(false) {
+        println!("{}  {what}", if ok { "allowed     " } else { "NOT ALLOWED " });
+        if !ok {
+            println!("              {fix}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    println!("desktop       none on this system yet: the Rust version acts on a pretend desktop only");
+    Ok(true)
+}
+
+#[cfg(target_os = "macos")]
+fn real_desktop() -> Result<Box<dyn Desktop>, String> {
+    Ok(Box::new(updraft_macos::MacDesktop::new()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn real_desktop() -> Result<Box<dyn Desktop>, String> {
+    Err("the Rust version has a real desktop on macOS only so far".into())
+}
+
+/// What the model would be shown. Reads; changes nothing.
+fn look(args: &[String]) -> Result<bool, String> {
+    let mut desk = real_desktop()?;
+    let started = Instant::now();
+    let frame = desk.frame("standard")?;
+    let pictured = started.elapsed();
+    let front = desk.foreground();
+    let started = Instant::now();
+    let elements = desk.elements();
+    let listed = started.elapsed();
+    println!("screen        {}x{} points, shown as {}x{} ({} KB JPEG, {:.0} ms)", frame.width, frame.height, frame.image_width, frame.image_height, frame.jpeg.len() / 1024, pictured.as_secs_f64() * 1000.0);
+    println!("in front      {} | {}", front.process, front.title);
+    println!("controls      {} ({:.0} ms)", elements.len(), listed.as_secs_f64() * 1000.0);
+    println!("{}", describe(&elements, &frame));
+    if let Some(file) = args.first() {
+        std::fs::write(file, &frame.jpeg).map_err(|e| format!("{file} could not be written: {e}"))?;
+        println!("picture saved to {file}");
+    }
     Ok(true)
 }

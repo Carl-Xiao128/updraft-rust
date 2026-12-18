@@ -15,3 +15,6 @@ path = "src/main.rs"
 updraft-core = { path = "../core" }
 updraft-models = { path = "../models" }
 serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+updraft-macos = { path = "../macos" }

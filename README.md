@@ -7,12 +7,32 @@ so the two can be compared. Until a stage is listed as done here, the Python ver
 |---|---|---|
 | 1 | Command grammar and safety gate | done; agrees with Python on every generated case |
 | 2 | Settings, instant commands, screen maths, the agent loop, planner models, command line | done on a pretend desktop; agrees with Python on every generated case |
-| 3 | macOS layer: screen, controls, keys and mouse | not started |
+| 3 | macOS layer: screen, controls, keys and mouse | works on a real Mac from the command line (`look`, `run --real`); see below for what was tried |
 | 4 | Live: OpenAI and Gemini, microphone, decision checks | not started |
 | 5 | Interface: menu bar, side panel, Live bar, setup, history | not started |
 | 6 | Windows layer and packaging | not started |
 
-Until stage 3 there is no system layer: the Rust version cannot see or touch a real screen.
+## Stage 3: the macOS layer (`macos/`)
+
+`updraft-rs look [FILE.jpg]` shows what the model would be shown and changes nothing.
+`updraft-rs run --real "..."` runs a request on this Mac: outside `--mode dry-run` it moves the real
+mouse and keyboard. Without `--real`, `run` still acts on a pretend desktop. The terminal that
+starts it needs Accessibility and Screen Recording (`updraft-rs doctor` says which is missing).
+
+Tried on one Mac (macOS 27.2, one screen):
+
+- The list of controls of the same window, read by both versions at the same moment: identical
+  (120 controls, kinds, names and order).
+- Two real requests in a TextEdit window on a scratch file, planner `claude-cli:opus`, mode drive:
+  text put into the field, a click, cmd+a, backspace, text typed as keys (English, Chinese,
+  shifted punctuation) and cmd+s. The saved file held the expected text both times.
+
+Not tried: drag, scroll, double and right click, `open`, more than one screen, a browser's page
+controls, password fields on a real window, running without the permissions.
+
+Not in this layer yet: the keyboard watch (talk key, Esc twice), leaving Updraft's own windows out
+of pictures (there are none yet), the change watch, speaking. The picture is resized and encoded
+in about 100 ms here, slower than the Python version's; not looked into.
 
 ## Layout
 

@@ -114,6 +114,37 @@ pub trait Desktop: Send {
     fn open(&mut self, command: &[String]) -> Done;
 }
 
+/// (label, command) for a thing to open, or None when nothing matches: a web address, one of the
+/// home folders, or an installed app. Apps match by whole name, or by the start of the name unless
+/// `exact`. `apps` is (name, what to start) for every installed app. A port of `Desktop.resolve_open`
+/// for systems without drive letters.
+pub fn resolve_open(target: &str, exact: bool, apps: &[(String, String)], home: &std::path::Path) -> Option<(String, Vec<String>)> {
+    let t = crate::strip(target).trim_matches('"');
+    let low = t.to_lowercase();
+    if low.starts_with("http://") || low.starts_with("https://") {
+        return Some((t.to_string(), vec!["url".into(), t.to_string()]));
+    }
+    for folder in ["Downloads", "Documents", "Desktop", "Pictures", "Music", "Videos"] {
+        if low == folder.to_lowercase() {
+            return Some((folder.to_string(), vec!["path".into(), home.join(folder).to_string_lossy().into_owned()]));
+        }
+    }
+    apps.iter()
+        .filter_map(|(name, what)| {
+            let n = name.to_lowercase();
+            let rank = if n == low {
+                0
+            } else if !exact && low.chars().count() >= 3 && n.starts_with(&low) {
+                1
+            } else {
+                return None;
+            };
+            (!crate::safety::never_open(name) && !n.contains("uninstall")).then_some((rank, name.chars().count(), name, what))
+        })
+        .min()
+        .map(|(_, _, name, what)| (name.clone(), vec!["app".into(), what.clone()]))
+}
+
 // ---------------------------------------------------------------- the pretend desktop
 
 /// What the pretend desktop is and what it was asked to do. Tests and the command line keep a handle

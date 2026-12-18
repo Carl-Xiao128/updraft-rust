@@ -434,6 +434,11 @@ fn check_open(target: &str, request: &str) -> Verdict {
     routine(format!("open “{}”, which you did not name", first_chars(t, 80)))
 }
 
+/// Is this the name of something `open` never starts (a shell, an interpreter, an admin tool)?
+pub fn never_open(name: &str) -> bool {
+    OPEN_BLOCKED.is_match(name)
+}
+
 /// A name from the screen made safe to place in a prompt: one line, no quotes.
 pub fn clean(text: &str, limit: usize) -> String {
     let one_line = words(text).join(" ").replace('"', "'");

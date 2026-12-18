@@ -413,3 +413,19 @@ fn events_tell_the_story_and_typed_text_is_not_in_them_twice() {
     assert!(r.ok);
     assert_eq!(*events.lock().unwrap(), ["you: [drive] save it", "say: hello there", "step: key ctrl+s -> ok", "step: done \"saved\" -> finished", "result: ok: saved"]);
 }
+
+#[test]
+fn open_finds_apps_by_name_and_never_a_shell() {
+    use updraft_core::desktop::resolve_open;
+    let apps: Vec<(String, String)> = [("Safari", "/Applications/Safari.app"), ("Notes", "/System/Applications/Notes.app"), ("Terminal", "/System/Applications/Utilities/Terminal.app"), ("Notes Uninstaller", "/Applications/Notes Uninstaller.app")]
+        .iter()
+        .map(|(n, p)| (n.to_string(), p.to_string()))
+        .collect();
+    let home = std::path::Path::new("/Users/someone");
+    assert_eq!(resolve_open("safari", false, &apps, home).unwrap().1, ["app", "/Applications/Safari.app"]);
+    assert_eq!(resolve_open("not", false, &apps, home).unwrap().0, "Notes");
+    assert!(resolve_open("not", true, &apps, home).is_none());
+    assert!(resolve_open("Terminal", false, &apps, home).is_none());
+    assert_eq!(resolve_open("downloads", false, &apps, home).unwrap().1, ["path", "/Users/someone/Downloads"]);
+    assert_eq!(resolve_open("https://example.com/a", false, &apps, home).unwrap().1[0], "url");
+}

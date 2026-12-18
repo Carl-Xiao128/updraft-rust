@@ -20,3 +20,6 @@ slint = { version = "1.19", default-features = false, features = ["std", "compat
 
 [target.'cfg(target_os = "macos")'.dependencies]
 updraft-macos = { path = "../macos" }
+
+[target.'cfg(windows)'.dependencies]
+updraft-windows = { path = "../windows" }

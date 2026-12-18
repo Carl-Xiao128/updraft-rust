@@ -18,7 +18,7 @@ const HELP: &str = "updraft-rs: Updraft's Rust version (in progress)
 
   updraft-rs run \"TEXT\" [--real] [--mode dry-run|drive|guide] [--provider SPEC] [--yes]
                            run one request and exit. Without --real it acts on a pretend desktop;
-                           with --real (macOS) it sees this screen and moves the real mouse and keys.
+                           with --real it sees this screen and moves the real mouse and keys.
                            --yes agrees to share the screen with the model
   updraft-rs look [FILE.jpg]  what the model would be shown: the window in front and its controls;
                            with a file name, also saves the picture. Changes nothing.
@@ -189,8 +189,10 @@ fn doctor() -> Result<bool, String> {
             println!("              {fix}");
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    println!("desktop       none on this system yet: the Rust version acts on a pretend desktop only");
+    #[cfg(windows)]
+    println!("desktop       Windows (written and type-checked on a Mac; not yet run on a PC)");
+    #[cfg(not(any(target_os = "macos", windows)))]
+    println!("desktop       none on this system: the Rust version acts on a pretend desktop only");
     Ok(true)
 }
 
@@ -199,9 +201,14 @@ fn real_desktop() -> Result<Box<dyn Desktop>, String> {
     Ok(Box::new(updraft_macos::MacDesktop::new()))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn real_desktop() -> Result<Box<dyn Desktop>, String> {
-    Err("the Rust version has a real desktop on macOS only so far".into())
+    Ok(Box::new(updraft_windows::WinDesktop::new()))
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn real_desktop() -> Result<Box<dyn Desktop>, String> {
+    Err("the Rust version has a real desktop on macOS and Windows only".into())
 }
 
 /// What the model would be shown. Reads; changes nothing.

@@ -208,9 +208,15 @@ fn real_desktop() -> Result<Box<dyn Desktop>, String> {
     Ok(Box::new(desktop))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn real_desktop() -> Result<Box<dyn Desktop>, String> {
-    Err("the Rust version has a real desktop on macOS only so far; start with --pretend".into())
+    // Not done on Windows yet: leaving this panel out of the pictures the model gets.
+    Ok(Box::new(updraft_windows::WinDesktop::new()))
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn real_desktop() -> Result<Box<dyn Desktop>, String> {
+    Err("the Rust version has a real desktop on macOS and Windows only; start with --pretend".into())
 }
 
 /// Keep track of the window in front while it is not ours, and watch the talk key and Esc twice.

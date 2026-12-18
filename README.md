@@ -10,7 +10,27 @@ so the two can be compared. It builds with Rust 1.95 or later. Until a stage is 
 | 3 | macOS layer: screen, controls, keys and mouse | works on a real Mac from the command line (`look`, `run --real`); see below for what was tried |
 | 4 | Live: OpenAI and Gemini, microphone, decision checks | OpenAI Live works from the command line (`live`); Gemini and spoken answers not built; see below |
 | 5 | Interface: menu bar, side panel, Live bar, setup, history | the side panel runs (`updraft-app`); the rest not built; see below |
-| 6 | Windows layer and packaging | not started |
+| 6 | Windows layer and packaging | macOS app bundle builds and runs; Windows layer written and type-checked only, never run; see below |
+
+## Stage 6: Windows and packaging (`windows/`, `packaging/`)
+
+**macOS.** `sh rust/packaging/build_mac.sh` builds `rust/dist/Updraft Rust.app` (the panel, with
+`updraft-rs` beside it) and signs it with the local certificate when there is one. It has its own
+name and identifier (`app.updraft.UpdraftRust`), so it sits next to the Python version's app and
+macOS keeps their permissions apart: it has to be allowed under Accessibility, Screen Recording,
+Input Monitoring and Microphone itself. Tried: the bundle starts and shows the panel (pretend
+desktop). Not tried: the bundle on the real screen with its own permissions.
+
+**Windows.** `windows/` is the Windows desktop: pictures through GDI, input through SendInput,
+controls through UI Automation, programs from the Start menu. It was written on a Mac and
+`cargo check --target x86_64-pc-windows-msvc --workspace` passes there. **It has never been run**:
+a Mac cannot link a Windows program, so there is no .exe yet. On a PC,
+`rust\packaging\build_windows.ps1` builds it; start with `updraft-rs.exe doctor` and
+`updraft-rs.exe look shot.jpg`, which change nothing.
+
+Not built for Windows: the keyboard watch (talk key, Esc twice), leaving the panel out of the
+pictures the model gets, an installer, one instance at a time. Not built anywhere: a release
+workflow for the Rust version.
 
 ## Stage 5: the interface (`app/`)
 

@@ -1,0 +1,93 @@
+name: release
+# Push a tag like v0.2.0 and this builds the Mac app and the Windows program, then attaches
+# both to a GitHub release. "Run workflow" builds them without releasing, to try the recipe.
+# The builds are unsigned.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos-arm64
+          - os: windows-latest
+            name: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30      # a first build of the window library takes a while
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: The tag must match the version in Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match the version ${version} in Cargo.toml"
+            exit 1
+          fi
+      - run: cargo test --workspace --locked
+      - name: Build (macOS app, signed ad hoc)
+        if: runner.os == 'macOS'
+        run: sh packaging/build_mac.sh
+      - name: Build (Windows programs)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/build_windows.ps1
+      - name: The built program starts
+        run: |
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            "dist/Updraft Rust.app/Contents/MacOS/updraft-rs" --version
+          else
+            dist/updraft-rs.exe --version
+          fi
+      - name: Pack (macOS disk image)
+        if: runner.os == 'macOS'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir stage
+          cp -R "dist/Updraft Rust.app" stage/
+          ln -s /Applications stage/Applications
+          hdiutil create -volname "Updraft Rust" -srcfolder stage -ov -format UDZO "Updraft-Rust-${version}-${{ matrix.name }}.dmg"
+      - name: Pack (Windows zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value
+          Compress-Archive -Path dist/updraft-app.exe, dist/updraft-rs.exe -DestinationPath "Updraft-Rust-$version-${{ matrix.name }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Updraft-Rust-${{ matrix.name }}
+          path: |
+            Updraft-Rust-*.dmg
+            Updraft-Rust-*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20      # a hung step ends here, not after GitHub's six hours
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" files/* --repo "${GITHUB_REPOSITORY}" --title "Updraft Rust ${GITHUB_REF_NAME}" --generate-notes \
+            --notes "Unsigned builds. macOS: open the disk image and drag Updraft Rust to Applications; the first time, right-click the app and choose Open, then grant it Accessibility, Input Monitoring, Screen Recording and the microphone. Windows: unzip and run updraft-app.exe; SmartScreen will warn about an unknown publisher."

@@ -1,6 +1,6 @@
-# Builds the Rust version on a Windows PC and puts updraft-app.exe and updraft-rs.exe in rust\dist.
+# Builds the Rust version on a Windows PC and puts updraft-app.exe and updraft-rs.exe in dist.
 # Needs Rust (https://rustup.rs) and the Visual Studio C++ build tools.
-#   powershell -ExecutionPolicy Bypass -File rust\packaging\build_windows.ps1
+#   powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 cargo build --release -p updraft-app -p updraft-cli

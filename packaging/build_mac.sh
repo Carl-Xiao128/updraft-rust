@@ -1,8 +1,8 @@
 #!/bin/sh
-# Builds rust/dist/Updraft Rust.app (the side panel) and signs it with the local certificate when
+# Builds dist/Updraft Rust.app (the side panel) and signs it with the local certificate when
 # there is one (packaging/make_signing_identity.sh in the checkout makes it). It has its own name
 # and identifier, so it sits next to the Python version's Updraft.app and macOS keeps their
-# permissions apart. Run from anywhere:  sh rust/packaging/build_mac.sh
+# permissions apart. Run from the repository root with sh packaging/build_mac.sh.
 set -eu
 cd "$(dirname "$0")/.."
 NAME="${UPDRAFT_SIGN_IDENTITY:-Updraft Local Signing}"

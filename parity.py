@@ -1,7 +1,7 @@
 """Check the Rust version against the Python one, case by case: the command grammar, the safety gate,
 instant commands, screen maths, the model's instructions and whole agent runs on a pretend desktop.
 
-    python rust/parity.py [--cases N] [--seed S]
+    python parity.py [--cases N] [--seed S]
 
 Builds the cases (the ones the Python tests use, plus random mixes of the same pieces), asks the
 Python modules and the Rust `parity` program for each answer, and reports every difference.
@@ -20,8 +20,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+RUST_ROOT = Path(__file__).resolve().parent
+PYTHON_ROOT = Path(os.environ.get("UPDRAFT_PYTHON_REPO", RUST_ROOT.parent / "updraft")).expanduser().resolve()
+if not (PYTHON_ROOT / "tests" / "fakes.py").is_file():
+    raise SystemExit("Set UPDRAFT_PYTHON_REPO to a checkout of the Updraft Python repository.")
+sys.path.insert(0, str(PYTHON_ROOT))
 # The Python agent saves settings when someone agrees to a service: keep that away from the real ones.
 os.environ["UPDRAFT_HOME"] = tempfile.mkdtemp(prefix="updraft-parity-")
 
@@ -383,9 +386,10 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--show", type=int, default=12)
     args = ap.parse_args()
-    binary = ROOT / "rust" / "target" / "release" / "parity"
+    executable = "parity.exe" if os.name == "nt" else "parity"
+    binary = RUST_ROOT / "target" / "release" / executable
     if not binary.exists():
-        print(f"build it first: cargo build --release --manifest-path {ROOT / 'rust' / 'Cargo.toml'}")
+        print("Build the parity executable from the Rust repository with cargo build --release -p updraft-core --bin parity.")
         return 2
     todo = cases(args.cases, args.seed)
     sent = "\n".join(json.dumps(c, ensure_ascii=False) for c in todo) + "\n"

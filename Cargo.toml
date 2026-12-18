@@ -1,5 +1,4 @@
-# Updraft in Rust, rebuilt one stage at a time next to the Python version (updraft/).
-# See rust/README.md for the stages; each finished part is checked case by case against Python (rust/parity.py).
+# See README.md for the development stages and how to compare behavior against the Python version.
 [workspace]
 resolver = "2"
 members = ["core", "models", "macos", "windows", "live", "cli", "app"]

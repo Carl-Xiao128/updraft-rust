@@ -1,7 +1,8 @@
 # Updraft in Rust
 
-The Rust version of Updraft, built one stage at a time next to the Python version (`updraft/`),
-so the two can be compared. It builds with Rust 1.95 or later. Until a stage is listed as done here, the Python version is the product.
+Updraft is a voice and screen agent with a desktop interface, a command line, and an MCP
+server. This repository contains the Rust version for macOS and Windows. It builds with
+Rust 1.95 or later. [Python version](https://github.com/Carl-Xiao128/updraft)
 
 | Stage | Part | State |
 |---|---|---|
@@ -14,7 +15,7 @@ so the two can be compared. It builds with Rust 1.95 or later. Until a stage is 
 
 ## Stage 6: Windows and packaging (`windows/`, `packaging/`)
 
-**macOS.** `sh rust/packaging/build_mac.sh` builds `rust/dist/Updraft Rust.app` (the panel, with
+**macOS.** `sh packaging/build_mac.sh` builds `dist/Updraft Rust.app` (the panel, with
 `updraft-rs` beside it) and signs it with the local certificate when there is one. It has its own
 name and identifier (`app.updraft.UpdraftRust`), so it sits next to the Python version's app and
 macOS keeps their permissions apart: it has to be allowed under Accessibility, Screen Recording,
@@ -25,12 +26,11 @@ desktop). Not tried: the bundle on the real screen with its own permissions.
 controls through UI Automation, programs from the Start menu. It was written on a Mac and
 `cargo check --target x86_64-pc-windows-msvc --workspace` passes there. **It has never been run**:
 a Mac cannot link a Windows program, so there is no .exe yet. On a PC,
-`rust\packaging\build_windows.ps1` builds it; start with `updraft-rs.exe doctor` and
+`packaging\build_windows.ps1` builds it; start with `updraft-rs.exe doctor` and
 `updraft-rs.exe look shot.jpg`, which change nothing.
 
 Not built for Windows: the keyboard watch (talk key, Esc twice), leaving the panel out of the
-pictures the model gets, an installer, one instance at a time. Not built anywhere: a release
-workflow for the Rust version.
+pictures the model gets, an installer, one instance at a time.
 
 ## Stage 5: the interface (`app/`)
 
@@ -154,20 +154,24 @@ in about 100 ms here, slower than the Python version's; not looked into.
 
 ## Build, test, try
 
-Needs Rust 1.82 or newer (`brew install rustup && rustup default stable`).
+Run from the repository root with Rust 1.95 or later.
 
 ```
-cargo test --manifest-path rust/Cargo.toml                 # the Python tests for these parts, as Rust tests
-cargo build --release --manifest-path rust/Cargo.toml      # builds `updraft-rs` and the `parity` program
-.venv/bin/python rust/parity.py --cases 40000              # every case through Python and Rust; exit 0 when none differ
+cargo test --workspace --locked
+cargo build --release --locked
 
-rust/target/release/updraft-rs doctor
-rust/target/release/updraft-rs run "type hello into the editor" --mode dry-run
+target/release/updraft-rs doctor
+target/release/updraft-rs run "type hello into the editor" --mode dry-run
 ```
 
 `updraft-rs run` uses the settings and keys of the Python version (`~/.updraft`), the real planner
 model and the real safety gate, on a pretend desktop: a list of four controls, no picture, and
 nothing is pressed whatever the mode.
+
+To compare both versions, clone the Python repository beside this one as `../updraft`
+and install its dependencies in a virtual environment. Set `UPDRAFT_PYTHON_REPO` to use
+a Python checkout at a different path. From the Rust repository root, run
+`../updraft/.venv/bin/python parity.py --cases 40000` after the release build.
 
 `parity.py` builds its cases from the lines the Python tests use plus random mixes of the same
 pieces, and compares the full answer: parsed actions, the gate's outcome and reason, instant
@@ -245,18 +249,18 @@ no ripple. On Windows the Rust app has never been run; its floating windows fall
 show and hide there, and the talk key, the ask key and start at login are macOS only so far.
 
 "Automatic" for longer jobs now means OpenAI `gpt-6.3-astra` when there is an OpenAI key, then an
-Anthropic key, then a signed-in Claude Code. The Python version does the same.
+Anthropic key, then a signed-in Claude Code.
 
 ### Packaging, release and the first start
 
-- On a Mac: `sh rust/packaging/build_mac.sh` builds and signs `rust/dist/Updraft Rust.app`
+- On a Mac: `sh packaging/build_mac.sh` builds and signs `dist/Updraft Rust.app`
   (with the local certificate from `packaging/make_signing_identity.sh` when there is one, so the
   permissions survive a rebuild; ad hoc otherwise). Copy it to Applications or open it where it is.
-- On Windows: `rust\packaging\build_windows.ps1` puts `updraft-app.exe` and `updraft-rs.exe` in `rust\dist`.
-- `.github/workflows/tests.yml` runs `cargo test` on both systems; `release.yml` builds
-  `Updraft-Rust-<version>-macos-arm64.dmg` and `Updraft-Rust-<version>-windows-x64.zip` on a tag and
-  attaches them to the same release as the Python builds. The tag must match the version in
-  `rust/Cargo.toml` as well as the Python one. Neither workflow has been run with these jobs.
+- On Windows, `packaging\build_windows.ps1` puts `updraft-app.exe` and `updraft-rs.exe` in `dist`.
+- `.github/workflows/tests.yml` runs `cargo test` on both systems. A tag matching the workspace
+  version in `Cargo.toml` triggers the release workflow, which attaches
+  `Updraft-Rust-<version>-macos-arm64.dmg` and `Updraft-Rust-<version>-windows-x64.zip` to a
+  GitHub release in this repository. Use **Run workflow** to build both packages as artifacts.
 - Every start, as in the Python version: one line at the bottom of the screen, either "Updraft is
   ready (model, mode) · hold the talk key to talk, F9 to type" or the permissions still missing.
   When some are missing macOS is asked for them and System Settings opens on the first missing page.
